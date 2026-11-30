@@ -1,0 +1,7 @@
+dependencies:
+  cjson:
+    version: "*"
+  app_config:
+    path: ../app_config
+  storage_littlefs:
+    path: ../storage_littlefs

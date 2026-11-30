@@ -1,0 +1,1085 @@
+#include "local_automation.h"
+#include "storage_littlefs.h"
+#include "esp_log.h"
+#include "esp_random.h"
+#include "esp_timer.h"
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+
+
+static const char *TAG = "local_automation";
+static const char *AUTOMATION_PATH = STORAGE_LITTLEFS_MOUNT_POINT "/automation.json";
+
+static std::string uuid_new() {
+    uint8_t buf[16];
+    esp_fill_random(buf, sizeof(buf));
+    char out[33];
+    for (int i = 0; i < 16; i++) snprintf(out + i * 2, 3, "%02x", buf[i]);
+    return std::string(out);
+}
+
+static std::string stmtKey(AutomationStatement::Kind k) {
+    switch (k) {
+        case AutomationStatement::Equals: return "equals";
+        case AutomationStatement::Differs: return "differs";
+        case AutomationStatement::Above: return "above";
+        case AutomationStatement::Below: return "below";
+        case AutomationStatement::Between: return "between";
+        case AutomationStatement::Outside: return "outside";
+        case AutomationStatement::Changes: return "changes";
+        case AutomationStatement::Updates: return "updates";
+        case AutomationStatement::Value: return "value";
+        case AutomationStatement::Increase: return "increase";
+        case AutomationStatement::Decrease: return "decrease";
+    }
+    return "";
+}
+
+static bool parseStmtKind(const char *key, AutomationStatement &out, bool action) {
+    if (!key) return false;
+    struct Pair { const char *k; AutomationStatement::Kind v; };
+    static const Pair cond[] = {
+        {"equals", AutomationStatement::Equals},
+        {"differs", AutomationStatement::Differs},
+        {"above", AutomationStatement::Above},
+        {"below", AutomationStatement::Below},
+        {"between", AutomationStatement::Between},
+        {"outside", AutomationStatement::Outside},
+    };
+    static const Pair trig[] = {
+        {"equals", AutomationStatement::Equals},
+        {"differs", AutomationStatement::Differs},
+        {"above", AutomationStatement::Above},
+        {"below", AutomationStatement::Below},
+        {"between", AutomationStatement::Between},
+        {"outside", AutomationStatement::Outside},
+        {"changes", AutomationStatement::Changes},
+        {"updates", AutomationStatement::Updates},
+    };
+    static const Pair act[] = {
+        {"value", AutomationStatement::Value},
+        {"increase", AutomationStatement::Increase},
+        {"decrease", AutomationStatement::Decrease},
+    };
+    if (action) {
+        for (auto &p : act) if (!strcmp(key, p.k)) { out.kind = p.v; return true; }
+    } else {
+        for (auto &p : cond) if (!strcmp(key, p.k)) { out.kind = p.v; return true; }
+        for (auto &p : trig) if (!strcmp(key, p.k)) { out.kind = p.v; return true; }
+    }
+    return false;
+}
+
+static AutomationValue cjsonToValue(cJSON *v) {
+    if (!v || v->type == cJSON_NULL) return AutomationValue();
+    if (cJSON_IsBool(v)) return AutomationValue(cJSON_IsTrue(v));
+    if (cJSON_IsNumber(v)) return AutomationValue(v->valuedouble);
+    if (cJSON_IsString(v)) return AutomationValue(v->valuestring);
+    if (cJSON_IsArray(v)) {
+        std::string s;
+        for (cJSON *it = v->child; it; it = it->next) {
+            if (!s.empty()) s += ",";
+            if (cJSON_IsNumber(it)) { char b[32]; snprintf(b, sizeof(b), "%g", it->valuedouble); s += b; }
+            else if (cJSON_IsString(it)) s += it->valuestring;
+        }
+        return AutomationValue(s);
+    }
+    return AutomationValue();
+}
+
+static cJSON *valueToCjson(const AutomationValue &v) {
+    switch (v.type) {
+        case AutomationValue::Bool: return cJSON_CreateBool(v.b);
+        case AutomationValue::Number: return cJSON_CreateNumber(v.n);
+        case AutomationValue::String: return cJSON_CreateString(v.s.c_str());
+        default: return cJSON_CreateNull();
+    }
+}
+
+static std::string trim(const std::string &s) {
+    size_t a = 0, b = s.size();
+    while (a < b && isspace((unsigned char)s[a])) a++;
+    while (b > a && isspace((unsigned char)s[b - 1])) b--;
+    return s.substr(a, b - a);
+}
+
+static bool strToBool(const std::string &s) {
+    if (s.empty()) return false;
+    static const char *truthy[] = {"on", "true", "1", "yes", "open", "occupied", "detected", "low", "wet"};
+    std::string l;
+    for (char c : s) l += (char)tolower((unsigned char)c);
+    for (auto t : truthy) if (l == t) return true;
+    return false;
+}
+
+double AutomationValue::asNumber() const {
+    if (type == Number) return n;
+    if (type == Bool) return b ? 1.0 : 0.0;
+    if (type == String) return strtod(s.c_str(), nullptr);
+    return 0.0;
+}
+
+std::string AutomationValue::asString() const {
+    if (type == String) return s;
+    if (type == Number) {
+        char b[64];
+        if (n == floor(n) && fabs(n) < 1e15) snprintf(b, sizeof(b), "%.0f", n);
+        else snprintf(b, sizeof(b), "%g", n);
+        return std::string(b);
+    }
+    if (type == Bool) return b ? "true" : "false";
+    return "";
+}
+
+bool AutomationValue::operator==(const AutomationValue &other) const {
+    if (type != other.type) {
+        if ((type == Number || type == Bool) && (other.type == Number || other.type == Bool))
+            return asNumber() == other.asNumber();
+        if ((type == String && other.type == Bool) || (type == Bool && other.type == String)) {
+            bool a = type == Bool ? b : strToBool(s);
+            bool b_ = other.type == Bool ? other.b : strToBool(other.s);
+            return a == b_;
+        }
+        return false;
+    }
+    switch (type) {
+        case Null: return true;
+        case Bool: return b == other.b;
+        case Number: return n == other.n;
+        case String: return s == other.s;
+    }
+    return false;
+}
+
+LocalAutomation::LocalAutomation() = default;
+LocalAutomation::~LocalAutomation() = default;
+
+esp_err_t LocalAutomation::init(const std::string &hostname, const std::string &topicPrefix,
+                                MqttPublishCb publish, MqttSubscribeCb subscribe,
+                                ControlCb control, GetSensorCb getSensor) {
+    std::lock_guard<std::mutex> lock(mtx_);
+    hostname_ = hostname;
+    topicPrefix_ = topicPrefix;
+    publish_ = publish;
+    subscribe_ = subscribe;
+    control_ = control;
+    getSensor_ = getSensor;
+    initialized_ = true;
+    return load();
+}
+
+esp_err_t LocalAutomation::load() {
+    std::lock_guard<std::mutex> lock(mtx_);
+    automations_.clear();
+    char *buf = nullptr;
+    size_t size = 0;
+    esp_err_t ret = storage_littlefs_read_file(AUTOMATION_PATH, &buf, &size);
+    if (ret == ESP_ERR_NOT_FOUND) {
+        ESP_LOGI(TAG, "no automation database yet");
+        return ESP_OK;
+    }
+    if (ret != ESP_OK) return ret;
+    cJSON *root = cJSON_Parse(buf);
+    free(buf);
+    if (!root) return ESP_FAIL;
+    cJSON *automations = cJSON_GetObjectItem(root, "automations");
+    if (cJSON_IsArray(automations)) {
+        for (cJSON *it = automations->child; it; it = it->next) {
+            auto a = parseAutomation(it);
+            if (a) automations_.push_back(a);
+        }
+    }
+    cJSON *states = cJSON_GetObjectItem(root, "states");
+    if (cJSON_IsObject(states)) {
+        for (cJSON *it = states->child; it; it = it->next) {
+            if (it->string) states_[it->string] = cjsonToValue(it);
+        }
+    }
+    cJSON_Delete(root);
+    ESP_LOGI(TAG, "loaded %u automations", (unsigned)automations_.size());
+    return ESP_OK;
+}
+
+esp_err_t LocalAutomation::save() {
+    std::lock_guard<std::mutex> lock(mtx_);
+    cJSON *root = cJSON_CreateObject();
+    cJSON *automations = cJSON_CreateArray();
+    for (auto &a : automations_) cJSON_AddItemToArray(automations, serializeAutomation(*a));
+    cJSON_AddItemToObject(root, "automations", automations);
+    cJSON *states = cJSON_CreateObject();
+    for (auto &kv : states_) cJSON_AddItemToObject(states, kv.first.c_str(), valueToCjson(kv.second));
+    cJSON_AddItemToObject(root, "states", states);
+    cJSON_AddNumberToObject(root, "timestamp", (double)time(nullptr));
+    cJSON_AddStringToObject(root, "version", "1.0");
+    char *str = cJSON_PrintUnformatted(root);
+    cJSON_Delete(root);
+    if (!str) return ESP_FAIL;
+    esp_err_t ret = storage_littlefs_write_file(AUTOMATION_PATH, str, strlen(str));
+    cJSON_free(str);
+    if (ret == ESP_OK) publishStatus();
+    return ret;
+}
+
+esp_err_t LocalAutomation::clear() {
+    std::lock_guard<std::mutex> lock(mtx_);
+    automations_.clear();
+    states_.clear();
+    mqttCache_.clear();
+    sensorCache_.clear();
+    storage_littlefs_delete_file(AUTOMATION_PATH);
+    publishStatus();
+    return ESP_OK;
+}
+
+std::string LocalAutomation::getDatabaseJson() const {
+    std::lock_guard<std::mutex> lock(mtx_);
+    cJSON *root = cJSON_CreateObject();
+    cJSON *automations = cJSON_CreateArray();
+    for (auto &a : automations_) cJSON_AddItemToArray(automations, serializeAutomation(*a));
+    cJSON_AddItemToObject(root, "automations", automations);
+    cJSON *states = cJSON_CreateObject();
+    for (auto &kv : states_) cJSON_AddItemToObject(states, kv.first.c_str(), valueToCjson(kv.second));
+    cJSON_AddItemToObject(root, "states", states);
+    cJSON_AddNumberToObject(root, "timestamp", (double)time(nullptr));
+    cJSON_AddStringToObject(root, "version", "1.0");
+    char *str = cJSON_PrintUnformatted(root);
+    cJSON_Delete(root);
+    std::string out = str ? str : "{}";
+    if (str) cJSON_free(str);
+    return out;
+}
+
+esp_err_t LocalAutomation::updateAutomation(const std::string &json) {
+    std::lock_guard<std::mutex> lock(mtx_);
+    cJSON *root = cJSON_Parse(json.c_str());
+    if (!root) return ESP_ERR_INVALID_ARG;
+    auto a = parseAutomation(root);
+    cJSON_Delete(root);
+    if (!a || a->name.empty() || a->triggers.empty() || a->actions.empty()) {
+        ESP_LOGW(TAG, "automation update failed: incomplete data");
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (a->uuid.empty()) a->uuid = uuid_new();
+    for (size_t i = 0; i < automations_.size(); i++) {
+        if (automations_[i]->uuid == a->uuid) {
+            automations_[i] = a;
+            ESP_LOGI(TAG, "automation '%s' updated", a->name.c_str());
+            return save();
+        }
+    }
+    automations_.push_back(a);
+    ESP_LOGI(TAG, "automation '%s' added", a->name.c_str());
+    return save();
+}
+
+esp_err_t LocalAutomation::removeAutomation(const std::string &uuid) {
+    std::lock_guard<std::mutex> lock(mtx_);
+    for (auto it = automations_.begin(); it != automations_.end(); ++it) {
+        if ((*it)->uuid == uuid) {
+            ESP_LOGI(TAG, "automation '%s' removed", (*it)->name.c_str());
+            automations_.erase(it);
+            return save();
+        }
+    }
+    return ESP_ERR_NOT_FOUND;
+}
+
+esp_err_t LocalAutomation::updateState(const std::string &name, const AutomationValue &value) {
+    {
+        std::lock_guard<std::mutex> lock(mtx_);
+        states_[name] = value;
+    }
+    handleTriggerState(name, value);
+    return save();
+}
+
+esp_err_t LocalAutomation::removeState(const std::string &name) {
+    {
+        std::lock_guard<std::mutex> lock(mtx_);
+        auto it = states_.find(name);
+        if (it == states_.end()) return ESP_ERR_NOT_FOUND;
+        states_.erase(it);
+    }
+    handleTriggerState(name, AutomationValue());
+    return save();
+}
+
+void LocalAutomation::onMqttMessage(const std::string &topic, const std::string &payload) {
+    if (!initialized_) return;
+    std::string sub = topic;
+    if (sub.rfind(topicPrefix_ + "/", 0) == 0) sub = sub.substr(topicPrefix_.size() + 1);
+
+    // command/automation/<hostname>
+    if (sub == "command/" + serviceTopic()) {
+        cJSON *json = cJSON_Parse(payload.c_str());
+        if (json) {
+            cJSON *action = cJSON_GetObjectItem(json, "action");
+            if (cJSON_IsString(action)) {
+                const char *a = action->valuestring;
+                if (!strcmp(a, "updateAutomation")) {
+                    cJSON *data = cJSON_GetObjectItem(json, "data");
+                    if (data) {
+                        char *s = cJSON_PrintUnformatted(data);
+                        if (s) { updateAutomation(s); cJSON_free(s); }
+                    }
+                } else if (!strcmp(a, "removeAutomation")) {
+                    cJSON *u = cJSON_GetObjectItem(json, "automation");
+                    if (cJSON_IsString(u)) removeAutomation(u->valuestring);
+                } else if (!strcmp(a, "removeState")) {
+                    cJSON *s = cJSON_GetObjectItem(json, "state");
+                    if (cJSON_IsString(s)) removeState(s->valuestring);
+                } else if (!strcmp(a, "callScene")) {
+                    cJSON *s = cJSON_GetObjectItem(json, "scene");
+                    if (cJSON_IsString(s)) {
+                        // TODO: scene trigger support if needed later
+                        ESP_LOGW(TAG, "callScene not implemented");
+                    }
+                }
+            }
+            cJSON_Delete(json);
+        }
+        return;
+    }
+
+    bool startup = !mqttCache_.count(topic);
+    mqttCache_[topic] = payload;
+    handleTriggerMqtt(topic, payload, startup);
+}
+
+void LocalAutomation::onMqttConnected() {
+    if (!initialized_ || !subscribe_) return;
+    subscribe_(mqttTopic("command/" + serviceTopic()));
+    publishStatus();
+}
+
+void LocalAutomation::onSensorUpdate(const std::string &sensorId, const AutomationValue &value) {
+    if (!initialized_) return;
+    std::string endpoint = hostname_ + "/" + sensorId;
+    AutomationValue old;
+    auto it = sensorCache_.find(sensorId);
+    if (it != sensorCache_.end()) old = it->second;
+    sensorCache_[sensorId] = value;
+    handleTriggerProperty(endpoint, sensorId, old, value, false);
+}
+
+void LocalAutomation::onMinuteTick(int hour, int minute) {
+    if (!initialized_) return;
+    int mins = hour * 60 + minute;
+    handleTriggerTime(hour, minute);
+    handleTriggerInterval(mins);
+}
+
+void LocalAutomation::onStartup() {
+    if (!initialized_) return;
+    handleTriggerProperty("", "", AutomationValue(), AutomationValue(), true);
+    handleTriggerMqtt("", "", true);
+}
+
+void LocalAutomation::publishStatus() {
+    if (!publish_) return;
+    publish_(mqttTopic("status/" + serviceTopic()), getDatabaseJson(), true);
+}
+
+void LocalAutomation::publishEvent(const std::string &name, const std::string &event) {
+    if (!publish_) return;
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddStringToObject(o, "automation", name.c_str());
+    cJSON_AddStringToObject(o, "event", event.c_str());
+    char *s = cJSON_PrintUnformatted(o);
+    cJSON_Delete(o);
+    if (s) {
+        publish_(mqttTopic("event/" + serviceTopic()), s, false);
+        cJSON_free(s);
+    }
+}
+
+static std::string jstr(cJSON *o, const char *key) {
+    cJSON *v = cJSON_GetObjectItem(o, key);
+    return cJSON_IsString(v) ? trim(v->valuestring) : std::string();
+}
+static bool jbool(cJSON *o, const char *key, bool def) {
+    cJSON *v = cJSON_GetObjectItem(o, key);
+    return cJSON_IsBool(v) ? cJSON_IsTrue(v) : def;
+}
+static int jint(cJSON *o, const char *key, int def) {
+    cJSON *v = cJSON_GetObjectItem(o, key);
+    return cJSON_IsNumber(v) ? (int)v->valuedouble : def;
+}
+
+std::shared_ptr<Automation> LocalAutomation::parseAutomation(cJSON *json) const {
+    auto a = std::make_shared<Automation>();
+    a->uuid = jstr(json, "uuid");
+    a->name = jstr(json, "name");
+    a->note = jstr(json, "note");
+    a->active = jbool(json, "active", true);
+    a->log = jbool(json, "log", false);
+    a->debounce = jint(json, "debounce", 0);
+    std::string mode = jstr(json, "mode");
+    if (mode == "restart") a->mode = Automation::Restart;
+    else if (mode == "queued") a->mode = Automation::Queued;
+    else if (mode == "parallel") a->mode = Automation::Parallel;
+    else a->mode = Automation::Single;
+
+    cJSON *triggers = cJSON_GetObjectItem(json, "triggers");
+    if (cJSON_IsArray(triggers)) for (cJSON *it = triggers->child; it; it = it->next) { auto t = parseTrigger(it); if (t) a->triggers.push_back(t); }
+    cJSON *conditions = cJSON_GetObjectItem(json, "conditions");
+    if (cJSON_IsArray(conditions)) for (cJSON *it = conditions->child; it; it = it->next) { auto c = parseCondition(it); if (c) a->conditions.push_back(c); }
+    cJSON *actions = cJSON_GetObjectItem(json, "actions");
+    if (cJSON_IsArray(actions)) for (cJSON *it = actions->child; it; it = it->next) { auto ac = parseAction(it); if (ac) a->actions.push_back(ac); }
+
+    if (a->name.empty()) return nullptr;
+    if (a->uuid.empty()) a->uuid = uuid_new();
+    return a;
+}
+
+static AutomationStatement parseStatementObject(cJSON *json, bool action) {
+    AutomationStatement s;
+    for (cJSON *it = json->child; it; it = it->next) {
+        if (!it->string) continue;
+        if (parseStmtKind(it->string, s, action)) {
+            s.hasValue = true;
+            s.value = cjsonToValue(it);
+            break;
+        }
+    }
+    return s;
+}
+
+std::shared_ptr<AutomationTrigger> LocalAutomation::parseTrigger(cJSON *json) const {
+    auto t = std::make_shared<AutomationTrigger>();
+    std::string type = jstr(json, "type");
+    if (type == "property") t->type = AutomationTrigger::Property;
+    else if (type == "mqtt") t->type = AutomationTrigger::Mqtt;
+    else if (type == "state") t->type = AutomationTrigger::State;
+    else if (type == "time") t->type = AutomationTrigger::Time;
+    else if (type == "interval") t->type = AutomationTrigger::Interval;
+    else if (type == "startup") t->type = AutomationTrigger::Startup;
+    else return nullptr;
+
+    t->endpoint = jstr(json, "endpoint");
+    t->topic = jstr(json, "topic");
+    t->property = jstr(json, "property");
+    t->stateName = jstr(json, "state");
+    t->time = jstr(json, "time");
+    t->interval = jint(json, "interval", 0);
+    t->offset = jint(json, "offset", 0);
+    t->name = jstr(json, "name");
+    t->hold = jint(json, "hold", 0);
+    t->force = jbool(json, "force", false);
+    t->startup = jbool(json, "startup", true);
+    t->active = jbool(json, "active", true);
+    t->statement = parseStatementObject(json, false);
+    return t;
+}
+
+std::shared_ptr<AutomationCondition> LocalAutomation::parseCondition(cJSON *json) const {
+    auto c = std::make_shared<AutomationCondition>();
+    std::string type = jstr(json, "type");
+    if (type == "property") c->type = AutomationCondition::Property;
+    else if (type == "mqtt") c->type = AutomationCondition::Mqtt;
+    else if (type == "state") c->type = AutomationCondition::State;
+    else if (type == "date") c->type = AutomationCondition::Date;
+    else if (type == "time") c->type = AutomationCondition::Time;
+    else if (type == "week") c->type = AutomationCondition::Week;
+    else if (type == "AND") c->type = AutomationCondition::AND;
+    else if (type == "OR") c->type = AutomationCondition::OR;
+    else if (type == "NOT") c->type = AutomationCondition::NOT;
+    else return nullptr;
+
+    c->endpoint = jstr(json, "endpoint");
+    c->topic = jstr(json, "topic");
+    c->property = jstr(json, "property");
+    c->stateName = jstr(json, "state");
+    c->date = jstr(json, "date");
+    c->time = jstr(json, "time");
+    c->active = jbool(json, "active", true);
+    cJSON *days = cJSON_GetObjectItem(json, "days");
+    if (cJSON_IsArray(days)) for (cJSON *it = days->child; it; it = it->next)
+        if (cJSON_IsNumber(it)) c->days.push_back((int)it->valuedouble);
+    cJSON *conds = cJSON_GetObjectItem(json, "conditions");
+    if (cJSON_IsArray(conds)) for (cJSON *it = conds->child; it; it = it->next) {
+        auto sub = parseCondition(it);
+        if (sub) c->conditions.push_back(sub);
+    }
+    c->statement = parseStatementObject(json, false);
+    return c;
+}
+
+std::shared_ptr<AutomationAction> LocalAutomation::parseAction(cJSON *json) const {
+    auto a = std::make_shared<AutomationAction>();
+    std::string type = jstr(json, "type");
+    if (type == "property") a->type = AutomationAction::Property;
+    else if (type == "mqtt") a->type = AutomationAction::Mqtt;
+    else if (type == "state") a->type = AutomationAction::State;
+    else if (type == "delay") a->type = AutomationAction::Delay;
+    else return nullptr;
+
+    a->endpoint = jstr(json, "endpoint");
+    a->property = jstr(json, "property");
+    a->topic = jstr(json, "topic");
+    a->message = jstr(json, "message");
+    a->stateName = jstr(json, "name");
+    a->retain = jbool(json, "retain", false);
+    a->triggerName = jstr(json, "triggerName");
+    a->active = jbool(json, "active", true);
+    a->statement = parseStatementObject(json, true);
+    return a;
+}
+
+cJSON *LocalAutomation::serializeAutomation(const Automation &a) const {
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddStringToObject(o, "mode", a.mode == Automation::Restart ? "restart" :
+        a.mode == Automation::Queued ? "queued" :
+        a.mode == Automation::Parallel ? "parallel" : "single");
+    cJSON_AddStringToObject(o, "uuid", a.uuid.c_str());
+    cJSON_AddStringToObject(o, "name", a.name.c_str());
+    if (!a.note.empty()) cJSON_AddStringToObject(o, "note", a.note.c_str());
+    cJSON_AddBoolToObject(o, "active", a.active);
+    cJSON_AddBoolToObject(o, "log", a.log);
+    if (a.debounce) cJSON_AddNumberToObject(o, "debounce", a.debounce);
+    if (a.lastTriggeredUs) cJSON_AddNumberToObject(o, "lastTriggered", (double)(a.lastTriggeredUs / 1000000));
+
+    cJSON *triggers = cJSON_CreateArray();
+    for (auto &t : a.triggers) cJSON_AddItemToArray(triggers, serializeTrigger(*t));
+    cJSON_AddItemToObject(o, "triggers", triggers);
+
+    cJSON *conditions = cJSON_CreateArray();
+    for (auto &c : a.conditions) cJSON_AddItemToArray(conditions, serializeCondition(*c));
+    if (cJSON_GetArraySize(conditions)) cJSON_AddItemToObject(o, "conditions", conditions);
+    else cJSON_Delete(conditions);
+
+    cJSON *actions = cJSON_CreateArray();
+    for (auto &ac : a.actions) cJSON_AddItemToArray(actions, serializeAction(*ac));
+    cJSON_AddItemToObject(o, "actions", actions);
+    return o;
+}
+
+cJSON *LocalAutomation::serializeTrigger(const AutomationTrigger &t) const {
+    cJSON *o = cJSON_CreateObject();
+    const char *type = t.type == AutomationTrigger::Property ? "property" :
+        t.type == AutomationTrigger::Mqtt ? "mqtt" :
+        t.type == AutomationTrigger::State ? "state" :
+        t.type == AutomationTrigger::Time ? "time" :
+        t.type == AutomationTrigger::Interval ? "interval" : "startup";
+    cJSON_AddStringToObject(o, "type", type);
+    cJSON_AddBoolToObject(o, "active", t.active);
+    if (!t.endpoint.empty()) cJSON_AddStringToObject(o, "endpoint", t.endpoint.c_str());
+    if (!t.topic.empty()) cJSON_AddStringToObject(o, "topic", t.topic.c_str());
+    if (!t.property.empty()) cJSON_AddStringToObject(o, "property", t.property.c_str());
+    if (!t.stateName.empty()) cJSON_AddStringToObject(o, "state", t.stateName.c_str());
+    if (!t.time.empty()) cJSON_AddStringToObject(o, "time", t.time.c_str());
+    if (t.interval) cJSON_AddNumberToObject(o, "interval", t.interval);
+    if (t.offset) cJSON_AddNumberToObject(o, "offset", t.offset);
+    if (!t.name.empty()) cJSON_AddStringToObject(o, "name", t.name.c_str());
+    if (t.hold) cJSON_AddNumberToObject(o, "hold", t.hold);
+    if (t.force) cJSON_AddBoolToObject(o, "force", true);
+    if ((t.type == AutomationTrigger::Property || t.type == AutomationTrigger::Mqtt) && !t.startup)
+        cJSON_AddBoolToObject(o, "startup", false);
+    if (t.statement.hasValue)
+        cJSON_AddItemToObject(o, stmtKey(t.statement.kind).c_str(), valueToCjson(t.statement.value));
+    return o;
+}
+
+cJSON *LocalAutomation::serializeCondition(const AutomationCondition &c) const {
+    cJSON *o = cJSON_CreateObject();
+    const char *type = c.type == AutomationCondition::Property ? "property" :
+        c.type == AutomationCondition::Mqtt ? "mqtt" :
+        c.type == AutomationCondition::State ? "state" :
+        c.type == AutomationCondition::Date ? "date" :
+        c.type == AutomationCondition::Time ? "time" :
+        c.type == AutomationCondition::Week ? "week" :
+        c.type == AutomationCondition::AND ? "AND" :
+        c.type == AutomationCondition::OR ? "OR" : "NOT";
+    cJSON_AddStringToObject(o, "type", type);
+    if (c.type != AutomationCondition::AND && c.type != AutomationCondition::OR && c.type != AutomationCondition::NOT)
+        cJSON_AddBoolToObject(o, "active", c.active);
+    if (!c.endpoint.empty()) cJSON_AddStringToObject(o, "endpoint", c.endpoint.c_str());
+    if (!c.topic.empty()) cJSON_AddStringToObject(o, "topic", c.topic.c_str());
+    if (!c.property.empty()) cJSON_AddStringToObject(o, "property", c.property.c_str());
+    if (!c.stateName.empty()) cJSON_AddStringToObject(o, "state", c.stateName.c_str());
+    if (!c.date.empty()) cJSON_AddStringToObject(o, "date", c.date.c_str());
+    if (!c.time.empty()) cJSON_AddStringToObject(o, "time", c.time.c_str());
+    if (!c.days.empty()) {
+        cJSON *arr = cJSON_CreateArray();
+        for (int d : c.days) cJSON_AddItemToArray(arr, cJSON_CreateNumber(d));
+        cJSON_AddItemToObject(o, "days", arr);
+    }
+    if (c.statement.hasValue)
+        cJSON_AddItemToObject(o, stmtKey(c.statement.kind).c_str(), valueToCjson(c.statement.value));
+    if (!c.conditions.empty()) {
+        cJSON *arr = cJSON_CreateArray();
+        for (auto &sub : c.conditions) cJSON_AddItemToArray(arr, serializeCondition(*sub));
+        cJSON_AddItemToObject(o, "conditions", arr);
+    }
+    return o;
+}
+
+cJSON *LocalAutomation::serializeAction(const AutomationAction &a) const {
+    cJSON *o = cJSON_CreateObject();
+    const char *type = a.type == AutomationAction::Property ? "property" :
+        a.type == AutomationAction::Mqtt ? "mqtt" :
+        a.type == AutomationAction::State ? "state" : "delay";
+    cJSON_AddStringToObject(o, "type", type);
+    cJSON_AddStringToObject(o, "uuid", uuid_new().c_str());
+    cJSON_AddBoolToObject(o, "active", a.active);
+    if (!a.endpoint.empty()) cJSON_AddStringToObject(o, "endpoint", a.endpoint.c_str());
+    if (!a.property.empty()) cJSON_AddStringToObject(o, "property", a.property.c_str());
+    if (!a.topic.empty()) cJSON_AddStringToObject(o, "topic", a.topic.c_str());
+    if (!a.message.empty()) cJSON_AddStringToObject(o, "message", a.message.c_str());
+    if (!a.stateName.empty()) cJSON_AddStringToObject(o, "name", a.stateName.c_str());
+    if (a.retain) cJSON_AddBoolToObject(o, "retain", true);
+    if (!a.triggerName.empty()) cJSON_AddStringToObject(o, "triggerName", a.triggerName.c_str());
+    if (a.statement.hasValue)
+        cJSON_AddItemToObject(o, stmtKey(a.statement.kind).c_str(), valueToCjson(a.statement.value));
+    return o;
+
+static std::string replaceAll(std::string s, const std::string &from, const std::string &to) {
+    size_t pos = 0;
+    while ((pos = s.find(from, pos)) != std::string::npos) {
+        s.replace(pos, from.size(), to);
+        pos += to.size();
+    }
+    return s;
+}
+
+AutomationValue LocalAutomation::parsePattern(const std::string &str,
+                                               const std::map<std::string, AutomationValue> &meta) const {
+    if (str.find("{{") == std::string::npos && str.find("[[") == std::string::npos)
+        return str.empty() ? AutomationValue() : AutomationValue(str);
+
+    std::string out = str;
+    size_t pos = 0;
+    while ((pos = out.find("{{", pos)) != std::string::npos) {
+        size_t end = out.find("}}", pos);
+        if (end == std::string::npos) break;
+        std::string pat = trim(out.substr(pos + 2, end - pos - 2));
+        size_t p1 = pat.find('|');
+        std::string key = p1 == std::string::npos ? pat : trim(pat.substr(0, p1));
+        std::string rest = p1 == std::string::npos ? "" : trim(pat.substr(p1 + 1));
+        std::string value;
+
+        if (key == "state") {
+            auto it = states_.find(rest);
+            value = it != states_.end() ? it->second.asString() : "";
+        } else if (key == "mqtt") {
+            size_t p2 = rest.find('|');
+            std::string topic = p2 == std::string::npos ? rest : rest.substr(0, p2);
+            std::string prop = p2 == std::string::npos ? "" : rest.substr(p2 + 1);
+            auto it = mqttCache_.find(topic);
+            value = it != mqttCache_.end() ? getProperty(it->second, prop).asString() : "";
+        } else if (key == "triggerName") {
+            auto it = meta.find("triggerName");
+            value = it != meta.end() ? it->second.asString() : "";
+        } else if (key == "triggerEndpoint") {
+            auto it = meta.find("triggerEndpoint");
+            value = it != meta.end() ? it->second.asString() : "";
+        } else if (key == "triggerProperty") {
+            auto it = meta.find("triggerProperty");
+            value = it != meta.end() ? it->second.asString() : "";
+        }
+        out.replace(pos, end - pos + 2, value);
+        pos += value.size();
+    }
+
+    pos = 0;
+    while ((pos = out.find("[[", pos)) != std::string::npos) {
+        size_t end = out.find("]]", pos);
+        if (end == std::string::npos) break;
+        std::string expr = trim(out.substr(pos + 2, end - pos - 2));
+        double result = 0;
+        size_t opPos = expr.find_first_of("+-*/");
+        if (opPos != std::string::npos && opPos > 0) {
+            double a = strtod(expr.substr(0, opPos).c_str(), nullptr);
+            double b = strtod(expr.substr(opPos + 1).c_str(), nullptr);
+            char op = expr[opPos];
+            if (op == '+') result = a + b;
+            else if (op == '-') result = a - b;
+            else if (op == '*') result = a * b;
+            else if (op == '/') result = b != 0 ? a / b : 0;
+        } else {
+            result = strtod(expr.c_str(), nullptr);
+        }
+        char buf[64]; snprintf(buf, sizeof(buf), "%g", result);
+        out.replace(pos, end - pos + 2, buf);
+        pos += strlen(buf);
+    }
+    return AutomationValue(out);
+}
+
+}
+
+// ---- evaluation ----
+
+bool LocalAutomation::evalStatement(const AutomationValue &value, const AutomationStatement &stmt,
+                                      const AutomationValue &oldValue) const {
+    if (!stmt.hasValue) return false;
+    AutomationValue match = stmt.value;
+    if (value.type == AutomationValue::Bool && match.type == AutomationValue::String)
+        match = AutomationValue(strToBool(match.s));
+
+    switch (stmt.kind) {
+        case AutomationStatement::Equals:
+            return (oldValue.isNull() || oldValue != match || value != match) && value == match;
+        case AutomationStatement::Differs:
+            return (oldValue.isNull() || oldValue == match || value == match) && value != match;
+        case AutomationStatement::Above:
+            return value.asNumber() >= match.asNumber();
+        case AutomationStatement::Below:
+            return value.asNumber() <= match.asNumber();
+        case AutomationStatement::Between: {
+            if (match.type != AutomationValue::String) return false;
+            double mn, mx;
+            if (sscanf(match.s.c_str(), "%lf,%lf", &mn, &mx) != 2) return false;
+            double v = value.asNumber();
+            return v >= std::min(mn, mx) && v <= std::max(mn, mx);
+        }
+        case AutomationStatement::Outside: {
+            if (match.type != AutomationValue::String) return false;
+            double mn, mx;
+            if (sscanf(match.s.c_str(), "%lf,%lf", &mn, &mx) != 2) return false;
+            double v = value.asNumber();
+            return v < std::min(mn, mx) || v > std::max(mn, mx);
+        }
+        case AutomationStatement::Changes: {
+            double change = match.asNumber();
+            return value != oldValue && (value.asNumber() <= oldValue.asNumber() - change ||
+                value.asNumber() >= oldValue.asNumber() + change);
+        }
+        case AutomationStatement::Updates:
+            return value != oldValue;
+        case AutomationStatement::Value:
+            return true;
+        case AutomationStatement::Increase:
+        case AutomationStatement::Decrease:
+            return true;
+    }
+    return false;
+}
+
+static AutomationValue getProperty(const std::string &json, const std::string &property) {
+    if (property.empty()) return AutomationValue(json);
+    cJSON *root = cJSON_Parse(json.c_str());
+    if (!root) return AutomationValue(json);
+    cJSON *v = cJSON_GetObjectItem(root, property.c_str());
+    AutomationValue out = cjsonToValue(v);
+    cJSON_Delete(root);
+    return out;
+}
+
+bool LocalAutomation::evalCondition(const AutomationCondition &cond) const {
+    if (!cond.active) return false;
+    switch (cond.type) {
+        case AutomationCondition::Property: {
+            if (cond.endpoint.empty()) return false;
+            std::string sid;
+            if (cond.endpoint.rfind(hostname_ + "/", 0) == 0)
+                sid = cond.endpoint.substr(hostname_.size() + 1);
+            else if (cond.endpoint.rfind("sensorhub/", 0) == 0)
+                sid = cond.endpoint.substr(10);
+            else return false;
+            auto it = sensorCache_.find(sid);
+            if (it == sensorCache_.end()) return false;
+            return evalStatement(it->second, cond.statement);
+        }
+        case AutomationCondition::Mqtt: {
+            auto it = mqttCache_.find(cond.topic);
+            if (it == mqttCache_.end()) return false;
+            return evalStatement(getProperty(it->second, cond.property), cond.statement);
+        }
+        case AutomationCondition::State: {
+            auto it = states_.find(cond.stateName);
+            if (it == states_.end()) return false;
+            return evalStatement(it->second, cond.statement);
+        }
+        case AutomationCondition::Date:
+        case AutomationCondition::Time:
+        case AutomationCondition::Week:
+            return true; // evaluated inline in evalConditions
+        case AutomationCondition::AND:
+        case AutomationCondition::OR:
+        case AutomationCondition::NOT:
+            return evalConditions(cond.conditions, cond.type);
+    }
+    return false;
+}
+
+bool LocalAutomation::evalConditions(const std::vector<std::shared_ptr<AutomationCondition>> &list,
+                                      AutomationCondition::Type type) const {
+    if (list.empty()) return true;
+
+    time_t now = time(nullptr);
+    struct tm tmv;
+    localtime_r(&now, &tmv);
+
+    int count = 0, total = 0;
+    for (auto &c : list) {
+        if (!c->active) continue;
+        bool ok = false;
+        if (c->type == AutomationCondition::Date) {
+            char buf[16];
+            snprintf(buf, sizeof(buf), "%02d.%02d", tmv.tm_mday, tmv.tm_mon + 1);
+            ok = evalStatement(AutomationValue(buf), c->statement);
+        } else if (c->type == AutomationCondition::Time) {
+            char buf[8];
+            snprintf(buf, sizeof(buf), "%02d:%02d", tmv.tm_hour, tmv.tm_min);
+            ok = evalStatement(AutomationValue(buf), c->statement);
+        } else if (c->type == AutomationCondition::Week) {
+            ok = std::find(c->days.begin(), c->days.end(), tmv.tm_wday ? tmv.tm_wday : 7) != c->days.end();
+        } else {
+            ok = evalCondition(*c);
+        }
+        if (ok) count++;
+        total++;
+    }
+    if (!total) return true;
+    switch (type) {
+        case AutomationCondition::AND: return count == total;
+        case AutomationCondition::OR: return count != 0;
+        case AutomationCondition::NOT: return count == 0;
+        default: return count == total;
+    }
+
+// ---- trigger dispatch ----
+
+void LocalAutomation::handleTriggerProperty(const std::string &endpoint, const std::string &property,
+                                              const AutomationValue &oldValue, const AutomationValue &newValue,
+                                              bool startup) {
+    if (!initialized_) return;
+    std::lock_guard<std::mutex> lock(mtx_);
+    int64_t now = esp_timer_get_time();
+    for (auto &a : automations_) {
+        if (!a->active) continue;
+        for (auto &t : a->triggers) {
+            if (!t->active || t->type != AutomationTrigger::Property) continue;
+            if (startup && !t->startup) continue;
+            if (t->endpoint != endpoint) continue;
+            if (!property.empty() && t->property != property) continue;
+
+            bool match = evalStatement(newValue, t->statement, oldValue);
+            if (!match && t->hold) {
+                t->pending = false;
+                t->holdStartUs = 0;
+                continue;
+            }
+            if (t->hold) {
+                if (!t->pending) {
+                    t->pending = true;
+                    t->holdStartUs = now;
+                }
+                continue;
+            }
+            std::map<std::string, AutomationValue> meta = {
+                {"triggerEndpoint", AutomationValue(endpoint)},
+                {"triggerProperty", AutomationValue(property)},
+            };
+            runAutomation(*a, t.get(), meta);
+        }
+    }
+}
+
+void LocalAutomation::handleTriggerMqtt(const std::string &topic, const std::string &payload, bool startup) {
+    if (!initialized_) return;
+    std::lock_guard<std::mutex> lock(mtx_);
+    int64_t now = esp_timer_get_time();
+    for (auto &a : automations_) {
+        if (!a->active) continue;
+        for (auto &t : a->triggers) {
+            if (!t->active || t->type != AutomationTrigger::Mqtt) continue;
+            if (startup && !t->startup) continue;
+            if (t->topic != topic) continue;
+            AutomationValue newValue = getProperty(payload, t->property);
+            auto it = mqttCache_.find(topic);
+            AutomationValue oldValue = it != mqttCache_.end() ? getProperty(it->second, t->property) : AutomationValue();
+            bool match = evalStatement(newValue, t->statement, oldValue);
+            if (!match && t->hold) {
+                t->pending = false;
+                t->holdStartUs = 0;
+                continue;
+            }
+            if (t->hold) {
+                if (!t->pending) {
+                    t->pending = true;
+                    t->holdStartUs = now;
+                }
+                continue;
+            }
+            std::map<std::string, AutomationValue> meta = {
+                {"triggerTopic", AutomationValue(topic)},
+                {"triggerMessage", AutomationValue(payload)},
+            };
+            runAutomation(*a, t.get(), meta);
+        }
+    }
+}
+
+void LocalAutomation::handleTriggerState(const std::string &name, const AutomationValue &value) {
+    if (!initialized_) return;
+    std::lock_guard<std::mutex> lock(mtx_);
+    int64_t now = esp_timer_get_time();
+    for (auto &a : automations_) {
+        if (!a->active) continue;
+        for (auto &t : a->triggers) {
+            if (!t->active || t->type != AutomationTrigger::State) continue;
+            if (t->stateName != name) continue;
+            AutomationValue oldValue = t->lastValue;
+            t->lastValue = value;
+            bool match = evalStatement(value, t->statement, oldValue);
+            if (!match && t->hold) {
+                t->pending = false;
+                t->holdStartUs = 0;
+                continue;
+            }
+            if (t->hold) {
+                if (!t->pending) {
+                    t->pending = true;
+                    t->holdStartUs = now;
+                }
+                continue;
+            }
+            std::map<std::string, AutomationValue> meta;
+            runAutomation(*a, t.get(), meta);
+        }
+    }
+}
+
+void LocalAutomation::handleTriggerTime(int hour, int minute) {
+    if (!initialized_) return;
+    std::lock_guard<std::mutex> lock(mtx_);
+    char buf[8];
+    snprintf(buf, sizeof(buf), "%02d:%02d", hour, minute);
+    AutomationValue nowValue(buf);
+    for (auto &a : automations_) {
+        if (!a->active) continue;
+        for (auto &t : a->triggers) {
+            if (!t->active || t->type != AutomationTrigger::Time) continue;
+            if (!evalStatement(nowValue, t->statement)) continue;
+            std::map<std::string, AutomationValue> meta;
+            runAutomation(*a, t.get(), meta);
+        }
+    }
+}
+
+void LocalAutomation::handleTriggerInterval(int minutesSinceMidnight) {
+    if (!initialized_) return;
+    std::lock_guard<std::mutex> lock(mtx_);
+    for (auto &a : automations_) {
+        if (!a->active) continue;
+        for (auto &t : a->triggers) {
+            if (!t->active || t->type != AutomationTrigger::Interval) continue;
+            if (!t->interval) continue;
+            int v = minutesSinceMidnight - t->offset;
+            if (v < 0 || v % t->interval != 0) continue;
+            std::map<std::string, AutomationValue> meta;
+            runAutomation(*a, t.get(), meta);
+        }
+    }
+}
+
+// ---- action runner ----
+
+void LocalAutomation::runAutomation(const Automation &a, const AutomationTrigger *trigger,
+                                    const std::map<std::string, AutomationValue> &meta) {
+    if (!a.active) return;
+    int64_t now = esp_timer_get_time();
+    if (a.debounce > 0 && a.lastTriggeredUs > 0 &&
+        (a.lastTriggeredUs + (int64_t)a.debounce * 1000000) > now) {
+        if (a.log) ESP_LOGI(TAG, "[%s] debounced", a.name.c_str());
+        return;
+    }
+
+    std::map<std::string, AutomationValue> m = meta;
+    if (trigger) {
+        if (!trigger->name.empty()) m["triggerName"] = AutomationValue(trigger->name);
+        else m["triggerName"] = AutomationValue("[" + std::to_string(&a.triggers[0] - trigger + 1) + "]");
+    }
+
+    if (!evalConditions(a.conditions, AutomationCondition::AND)) {
+        if (a.log) ESP_LOGI(TAG, "[%s] conditions mismatch", a.name.c_str());
+        return;
+    }
+
+    const_cast<Automation&>(a).lastTriggeredUs = now;
+    save();
+
+    if (a.log) ESP_LOGI(TAG, "[%s] triggered", a.name.c_str());
+    runActions(a.actions, m);
+    publishEvent(a.name, "triggered");
+}
+
+void LocalAutomation::runActions(const std::vector<std::shared_ptr<AutomationAction>> &actions,
+                                 const std::map<std::string, AutomationValue> &meta) {
+    for (auto &a : actions) {
+        if (!a->active) continue;
+        if (!a->triggerName.empty() && (!meta.count("triggerName") ||
+            meta.at("triggerName").asString() != a->triggerName)) continue;
+
+        switch (a->type) {
+            case AutomationAction::Property: {
+                std::string endpoint = a->endpoint;
+                std::string prop = a->property;
+                AutomationValue val = parsePattern(a->statement.value.asString(), meta);
+                if (endpoint.rfind(hostname_ + "/", 0) == 0) {
+                    std::string sid = endpoint.substr(hostname_.size() + 1);
+                    if (a->statement.kind == AutomationStatement::Increase ||
+                        a->statement.kind == AutomationStatement::Decrease) {
+                        AutomationValue old = getSensor_(sid);
+                        double v = a->statement.kind == AutomationStatement::Increase
+                            ? old.asNumber() + val.asNumber()
+                            : old.asNumber() - val.asNumber();
+                        val = AutomationValue(v);
+                    }
+                    control_(sid, val);
+                    if (publish_) {
+                        cJSON *o = cJSON_CreateObject();
+                        cJSON_AddItemToObject(o, prop.c_str(), valueToCjson(val));
+                        char *s = cJSON_PrintUnformatted(o);
+                        cJSON_Delete(o);
+                        if (s) {
+                            publish_(mqttTopic("td/" + endpoint), s, false);
+                            cJSON_free(s);
+                        }
+                    }
+                } else {
+                    if (publish_) {
+                        cJSON *o = cJSON_CreateObject();
+                        cJSON_AddItemToObject(o, prop.c_str(), valueToCjson(val));
+                        char *s = cJSON_PrintUnformatted(o);
+                        cJSON_Delete(o);
+                        if (s) {
+                            publish_(mqttTopic("td/" + endpoint), s, false);
+                            cJSON_free(s);
+                        }
+                    }
+                }
+                break;
+            }
+            case AutomationAction::Mqtt: {
+                std::string topic = parsePattern(a->topic, meta).asString();
+                std::string msg = parsePattern(a->message, meta).asString();
+                if (publish_) publish_(topic, msg, a->retain);
+                break;
+            }
+            case AutomationAction::State: {
+                std::string name = parsePattern(a->stateName, meta).asString();
+                AutomationValue val = parsePattern(a->statement.value.asString(), meta);
+                if (val.isNull()) removeState(name);
+                else updateState(name, val);
+                break;
+            }
+            case AutomationAction::Delay: {
+                int sec = parsePattern(a->statement.value.asString(), meta).asNumber();
+                if (sec > 0) vTaskDelay(pdMS_TO_TICKS(sec * 1000));
+                break;
+            }
+        }
+    }
+}
+
+
+}
