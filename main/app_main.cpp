@@ -2,6 +2,7 @@
 #include "config_store.h"
 #include "data_recorder.h"
 #include "http_api.h"
+#include "local_automation.h"
 #include "lua_runtime.h"
 #include "mqtt_manager.h"
 #include "sensor_manager.h"
@@ -60,6 +61,44 @@ extern "C" void app_main(void)
     if (mqtt_manager_init() != ESP_OK) ESP_LOGW(TAG, "MQTT is disabled or failed to start");
 
     sensor_manager_start_polling(&manager);
+
+    {
+        MqttConfig mqtt_cfg;
+        config_store_load_mqtt(mqtt_cfg);
+        std::string host = mqtt_cfg.hostname;
+        if (host.empty() || host == "SensorHUB") {
+            std::string mac = mqtt_manager_effective_client_id();
+            host = "SensorHUB_" + mac.substr(std::max(0, (int)mac.size() - 6));
+        }
+        static LocalAutomation automation;
+        automation.init(host, mqtt_cfg.topic_prefix,
+            [](const std::string &topic, const std::string &payload, bool retain) {
+                mqtt_manager_publish(topic, payload);
+            },
+            [](const std::string &topic) {
+                mqtt_manager_subscribe(topic);
+            },
+            [&manager](const std::string &id, const AutomationValue &value) {
+                if (value.type == AutomationValue::Bool)
+                    manager.setControl(id, value.b ? 1 : 0);
+                else
+                    manager.setControl(id, value.asNumber() != 0 ? 1 : 0);
+                return true;
+            },
+            [&manager](const std::string &id) -> AutomationValue {
+                auto r = manager.latestReadings();
+                auto it = r.find(id);
+                if (it != r.end() && !it->second.empty())
+                    return AutomationValue((double)it->second.begin()->second);
+                return AutomationValue();
+            }
+        );
+        mqtt_manager_set_message_callback([&automation](const std::string &topic, const std::string &payload) {
+            automation.onMqttMessage(topic, payload);
+        });
+        automation.onStartup();
+        sensor_manager_set_automation(&automation);
+    }
 
     ESP_LOGI(TAG, "Sensor hub started");
     for (;;) {

@@ -9,6 +9,7 @@
 #include "mqtt_client.h"
 #include <cstdio>
 #include <cstring>
+#include <functional>
 
 static const char *TAG = "mqtt_manager";
 #define MQTT_WATCHDOG_US (45LL * 1000000LL)  /* период контроля: если связи нет так долго — принудительное переподключение */
@@ -20,6 +21,7 @@ static char s_reason[64] = "";
 static esp_timer_handle_t s_watchdog = nullptr;
 static volatile bool s_net_up = false;    /* STA получила IP — брокеру есть куда соединяться */
 static volatile bool s_started = false;   /* клиент запущен (esp_mqtt_client_start выполнен) */
+static mqtt_message_cb_t s_message_cb;
 
 /* Идентификатор клиента MQTT = MAC-адрес Wi-Fi STA (12 hex-символов, напр. "A4CF1290B1C4").
    Гарантирует уникальность устройств на одном брокере без ручной настройки. */
@@ -59,6 +61,13 @@ static void event_handler(void *, esp_event_base_t, int32_t event_id, void *even
             else
                 strcpy(s_reason, "нет связи с брокером");
             ESP_LOGW(TAG, "MQTT error: %s", s_reason);
+            break;
+        case MQTT_EVENT_DATA:
+            if (event && event->data && event->data_len > 0 && s_message_cb) {
+                std::string topic(event->topic, event->topic_len);
+                std::string payload(event->data, event->data_len);
+                s_message_cb(topic, payload);
+            }
             break;
         default:
             break;
@@ -224,6 +233,20 @@ esp_err_t mqtt_manager_publish(const std::string &topic, const std::string &payl
     if (!s_client) return ESP_ERR_INVALID_STATE;
     int msg_id = esp_mqtt_client_publish(s_client, topic.c_str(), payload.c_str(), payload.size(), 1, 0);
     return (msg_id >= 0) ? ESP_OK : ESP_FAIL;
+}
+
+esp_err_t mqtt_manager_subscribe(const std::string &topic) {
+    if (!s_client) return ESP_ERR_INVALID_STATE;
+    int msg_id = esp_mqtt_client_subscribe(s_client, topic.c_str(), 1);
+    return (msg_id >= 0) ? ESP_OK : ESP_FAIL;
+}
+
+void mqtt_manager_set_message_callback(mqtt_message_cb_t cb) {
+    s_message_cb = cb;
+}
+
+const MqttConfig &mqtt_manager_config(void) {
+    return s_cfg;
 }
 
 MqttStatus mqtt_manager_status(void) {

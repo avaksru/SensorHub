@@ -47,6 +47,8 @@ private:
     mutable std::map<std::string, int64_t> last_poll_ms_;
 };
 
+class LocalAutomation;
+void sensor_manager_set_automation(LocalAutomation *automation);
 void sensor_manager_start_polling(SensorManager *manager);
 
 #endif

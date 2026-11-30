@@ -13,6 +13,7 @@
 #include "esp_wifi.h"
 #include "gpio_map.h"
 #include "lua_runtime.h"
+#include "local_automation.h"
 #include "mqtt_manager.h"
 #include "storage_littlefs.h"
 #include "time_sync.h"
@@ -47,6 +48,75 @@ static const char *TAG = "http_api";
 static SensorManager *s_manager = nullptr;
 /* Скан I2C-шины (POST /api/i2c/scan) — определён ниже, роут объявляет его раньше */
 static esp_err_t i2c_scan_handler(httpd_req_t *req);
+static LocalAutomation *s_automation = nullptr;
+
+static std::string automation_hostname() {
+    MqttConfig cfg;
+    if (config_store_load_mqtt(cfg) != ESP_OK) return "SensorHUB";
+    if (cfg.hostname.empty()) return "SensorHUB";
+    return cfg.hostname;
+}
+
+static esp_err_t automation_list_handler(httpd_req_t *req) {
+    if (!s_automation) return httpd_resp_send_500(req);
+    std::string json = s_automation->getDatabaseJson();
+    httpd_resp_set_type(req, "application/json");
+    return httpd_resp_send(req, json.c_str(), json.size());
+}
+
+static esp_err_t automation_update_handler(httpd_req_t *req) {
+    if (!s_automation) return httpd_resp_send_500(req);
+    std::string body = read_body(req, 65536);
+    if (s_automation->updateAutomation(body) != ESP_OK) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "invalid automation");
+        return ESP_FAIL;
+    }
+    httpd_resp_set_type(req, "application/json");
+    return httpd_resp_sendstr(req, "{\"status\":\"ok\"}");
+}
+
+static esp_err_t automation_remove_handler(httpd_req_t *req) {
+    if (!s_automation) return httpd_resp_send_500(req);
+    std::string body = read_body(req, 2048);
+    cJSON *root = cJSON_Parse(body.c_str());
+    if (!root) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "invalid json");
+        return ESP_FAIL;
+    }
+    cJSON *u = cJSON_GetObjectItem(root, "uuid");
+    std::string uuid = cJSON_IsString(u) ? u->valuestring : "";
+    cJSON_Delete(root);
+    if (uuid.empty() || s_automation->removeAutomation(uuid) != ESP_OK) {
+        httpd_resp_send_err(req, HTTPD_404_NOT_FOUND, "not found");
+        return ESP_FAIL;
+    }
+    httpd_resp_set_type(req, "application/json");
+    return httpd_resp_sendstr(req, "{\"status\":\"ok\"}");
+}
+
+static esp_err_t automation_state_handler(httpd_req_t *req) {
+    if (!s_automation) return httpd_resp_send_500(req);
+    std::string body = read_body(req, 2048);
+    cJSON *root = cJSON_Parse(body.c_str());
+    if (!root) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "invalid json");
+        return ESP_FAIL;
+    }
+    cJSON *n = cJSON_GetObjectItem(root, "name");
+    cJSON *v = cJSON_GetObjectItem(root, "value");
+    std::string name = cJSON_IsString(n) ? n->valuestring : "";
+    AutomationValue val = cjsonToValue(v);
+    cJSON_Delete(root);
+    if (name.empty()) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "need name");
+        return ESP_FAIL;
+    }
+    if (val.isNull()) s_automation->removeState(name);
+    else s_automation->updateState(name, val);
+    httpd_resp_set_type(req, "application/json");
+    return httpd_resp_sendstr(req, "{\"status\":\"ok\"}");
+}
+
 static httpd_handle_t s_server = nullptr;
 /* OTA через web: одновременно только одна загрузка; буфер фиксированный и
    общий — доступ к обоим защищён флагом s_ota_busy */
@@ -1751,6 +1821,11 @@ static esp_err_t server_start_once(void) {
         {.uri = "/api/recorder/data",    .method = HTTP_GET,    .handler = recorder_data_get_handler,   .user_ctx = nullptr},
         {.uri = "/api/backup",            .method = HTTP_GET,    .handler = backup_get_handler,      .user_ctx = nullptr},
         {.uri = "/api/backup",            .method = HTTP_POST,   .handler = backup_post_handler,     .user_ctx = nullptr},
+        /* Автоматизации */
+        {.uri = "/api/automations",        .method = HTTP_GET,    .handler = automation_list_handler, .user_ctx = nullptr},
+        {.uri = "/api/automations",        .method = HTTP_POST,   .handler = automation_update_handler, .user_ctx = nullptr},
+        {.uri = "/api/automations/remove", .method = HTTP_POST,   .handler = automation_remove_handler, .user_ctx = nullptr},
+        {.uri = "/api/automations/state",  .method = HTTP_POST,   .handler = automation_state_handler, .user_ctx = nullptr},
     };
 #pragma GCC diagnostic pop
     for (auto &u : routes) {

@@ -1,4 +1,6 @@
 #include "sensor_manager.h"
+#include "local_automation.h"
+#include "mqtt_manager.h"
 #include "adapter_esp_iot_bme280.h"
 #include "adapter_esp_iot_aht20.h"
 #include "adapter_esp_iot_sht3x.h"
@@ -16,10 +18,12 @@
 #include "adc_shared.h"
 #include "onewire_shared.h"
 #include "bus_i2c.h"
+#include "config_store.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "cJSON.h"
 
 #include <cstdio>
 #include <memory>
@@ -29,7 +33,22 @@ static const char *TAG = "sensor_manager";
 
 /* Такт цикла опроса, мс: с этой частотой проверяется, истёк ли период
    (poll_interval_ms) каждого датчика. Точность соблюдения периода — до 500 мс. */
+
+static LocalAutomation *s_automation = nullptr;
+
+void sensor_manager_set_automation(LocalAutomation *automation) {
+    s_automation = automation;
+}
+
 #define POLL_TICK_MS 500
+
+static std::string sensor_manager_hostname() {
+    MqttConfig cfg;
+    config_store_load_mqtt(cfg);
+    if (!cfg.hostname.empty() && cfg.hostname != "SensorHUB") return cfg.hostname;
+    std::string mac = mqtt_manager_effective_client_id();
+    return "SensorHUB_" + mac.substr(std::max(0, (int)mac.size() - 6));
+}
 
 static std::unique_ptr<GenericSensor> createSensor(const SensorConfig &cfg) {
     if (cfg.driver == "esp_iot") {
@@ -118,23 +137,24 @@ bool SensorManager::poll(std::map<std::string, SensorDataMap> &out, bool only_du
         latest_[s->id()] = data;
         last_poll_ms_[s->id()] = now_ms;
 
-        /* Строка значений «атрибут=значение» для лога */
-        std::string vals;
-        for (const auto &kv : data) {
-            char buf[48];
-            snprintf(buf, sizeof(buf), "%s%s=%.2f", vals.empty() ? "" : ", ",
-                     kv.first.c_str(), (double)kv.second);
-            vals += buf;
+        if (s_automation) {
+            for (const auto &kv : data) {
+                s_automation->onSensorUpdate(s->id(), AutomationValue((double)kv.second));
+            }
+            if (mqtt_manager_status().connected) {
+                cJSON *o = cJSON_CreateObject();
+                for (const auto &kv : data) cJSON_AddNumberToObject(o, kv.first.c_str(), kv.second);
+                char *str = cJSON_PrintUnformatted(o);
+                cJSON_Delete(o);
+                if (str) {
+                    MqttConfig cfg; config_store_load_mqtt(cfg);
+                    std::string host = sensor_manager_hostname();
+                    std::string topic = cfg.topic_prefix + "/fd/" + host;
+                    mqtt_manager_publish(topic, str);
+                    cJSON_free(str);
+                }
+            }
         }
-        /* Лог опроса датчика: id, реальная пауза от прошлого замера,
-           настроенный период и полученные значения 
-        if (first)
-            ESP_LOGI(TAG, "%s: первый опрос (период %u мс): %s",
-                     s->id().c_str(), (unsigned)interval, vals.c_str());
-        else
-            ESP_LOGI(TAG, "%s: опрос датчика, прошло %lld мс (период %u мс): %s",
-                     s->id().c_str(), (long long)elapsed, (unsigned)interval, vals.c_str());
-                     */
     }
     return true;
 }

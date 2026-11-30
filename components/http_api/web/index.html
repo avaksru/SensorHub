@@ -242,6 +242,7 @@ body.net-off #tiles{opacity:.55}
 <nav id="tabs">
   <button data-t="sensors" class="on">Сенсоры</button>
   <button data-t="recorder">Графики</button>
+  <button data-t="automations">Авто</button>
   <button data-t="scripts">Скрипты</button>
   <button data-t="conn">Подключение</button>
   <button data-t="ota">Система</button>
@@ -272,6 +273,13 @@ body.net-off #tiles{opacity:.55}
       <div id="rlist" class="lst"></div>
     </article>
   </section>
+  <section id="p-automations" class="panel">
+    <article class="card">
+      <h2><span>Автоматизации</span><span class="hs"><button class="b sml" id="aopen">＋ Добавить</button></span></h2>
+      <div class="me">Локальные автоматизации работают на устройстве. Триггеры: property, mqtt, state, time, interval. Действия: property, mqtt, state, delay.</div>
+      <div id="alist" class="lst"></div>
+    </article>
+  </section>
   <section id="p-conn" class="panel">
     <div class="cols">
       <article class="card">
@@ -295,6 +303,7 @@ body.net-off #tiles{opacity:.55}
           <label>Пароль<input id="mpa" type="password" placeholder="пусто — не менять"></label>
           <label>Client ID (MAC)<input id="mcid" readonly placeholder="MAC устройства"></label>
           <label>Префикс топика<input id="mpf"></label>
+          <label>Hostname (instance автоматизаций)<input id="mhost" placeholder="SensorHUB_xxxxxx"></label>
           <label class="sw"><span>Включить MQTT</span><input type="checkbox" id="men"><i class="tk"></i></label>
         </div>
         <div class="act"><button class="b" id="msav">Сохранить</button></div>
@@ -434,6 +443,40 @@ body.net-off #tiles{opacity:.55}
       </article>
     </div>
   </section>
+
+<div id="amodal" class="modal" role="dialog" aria-modal="true">
+  <div class="mcard" style="max-width:720px">
+    <div class="mhd"><h2 id="ahd">Автоматизация</h2><button class="ib" id="ax" title="Закрыть">✕</button></div>
+    <div class="f" id="aform">
+      <label class="w">Название<input id="aname" placeholder="свет в коридоре"></label>
+      <label>Режим<select id="amode"><option value="single">single</option><option value="restart">restart</option><option value="queued">queued</option><option value="parallel">parallel</option></select></label>
+      <label>Debounce, с<input id="adeb" type="number" value="0"></label>
+      <label class="sw"><span>Активна</span><input type="checkbox" id="aact" checked><i class="tk"></i></label>
+      <label class="sw"><span>Лог</span><input type="checkbox" id="alog"><i class="tk"></i></label>
+    </div>
+    <div class="card" style="margin-top:12px">
+      <h2>Триггеры</h2>
+      <div id="atrig" class="lst"></div>
+      <div class="act"><button class="b gh" id="atadd">＋ property</button><button class="b gh" id="ataddm">＋ mqtt</button><button class="b gh" id="atadds">＋ state</button><button class="b gh" id="ataddt">＋ time</button><button class="b gh" id="ataddi">＋ interval</button></div>
+    </div>
+    <div class="card" style="margin-top:12px">
+      <h2>Условия</h2>
+      <div id="acond" class="lst"></div>
+      <div class="act"><button class="b gh" id="acadd">＋ property</button><button class="b gh" id="acaddm">＋ mqtt</button><button class="b gh" id="acadds">＋ state</button><button class="b gh" id="acaddd">＋ date</button><button class="b gh" id="acaddt">＋ time</button><button class="b gh" id="acaddw">＋ week</button></div>
+    </div>
+    <div class="card" style="margin-top:12px">
+      <h2>Действия</h2>
+      <div id="aact" class="lst"></div>
+      <div class="act"><button class="b gh" id="aaadd">＋ property</button><button class="b gh" id="aaaddm">＋ mqtt</button><button class="b gh" id="aaadds">＋ state</button><button class="b gh" id="aaaddd">＋ delay</button></div>
+    </div>
+    <div class="act" style="margin-top:16px">
+      <button class="b" id="asav">✔ Сохранить</button>
+      <button class="b gh" id="aimport">Импорт JSON</button>
+      <button class="b gh no" id="acancel">Отмена</button>
+    </div>
+  </div>
+</div>
+
 </main>
 <div id="smodal" class="modal" role="dialog" aria-modal="true">
   <div class="mcard">
@@ -522,6 +565,7 @@ for(const b of $('tabs').children)b.onclick=()=>{
   for(const c of $('tabs').children)c.classList.toggle('on',c===b);
   if(b.dataset.t==='sensors')loadTele();   /* страница «Данные» объединена с «Сенсоры» */
   if(b.dataset.t==='recorder')recorderLoad();
+  if(b.dataset.t==='automations')automationsLoad();
   if(b.dataset.t==='scripts')scriptsLoad();
   if(b.dataset.t==='conn'){wifiStat();mqttStat();timeTick()}   /* вход на вкладку — обновляем статусы сразу */
   if(b.dataset.t==='ota'){otaLoad();sysLoad()}   /* слоты OTA + мониторинг системы */
@@ -855,12 +899,12 @@ $('rb').onclick=async()=>{
 /* --- MQTT --- */
 async function mqttLoad(){
   const m=await api('/api/mqtt')||{};
-  $('muri').value=m.uri||'';$('mus').value=m.username||'';$('mcid').value=m.client_id||'';$('mpf').value=m.topic_prefix||'/sensorhub';$('men').checked=!!m.enabled;
+  $('muri').value=m.uri||'';$('mus').value=m.username||'';$('mcid').value=m.client_id||'';$('mpf').value=m.topic_prefix||'/sensorhub';$('mhost').value=m.hostname||'';$('men').checked=!!m.enabled;
 }
 $('msav').onclick=async()=>{
   const u=$('muri').value.trim();
   if(u&&!/^mqtts?:\/\//.test(u))return toast('⚠ URI должен начинаться с mqtt://');
-  const r=await POST('/api/mqtt',{uri:u,username:$('mus').value,password:$('mpa').value||'***',client_id:$('mcid').value,topic_prefix:$('mpf').value,enabled:$('men').checked});
+  const r=await POST('/api/mqtt',{uri:u,username:$('mus').value,password:$('mpa').value||'***',client_id:$('mcid').value,topic_prefix:$('mpf').value,hostname:$('mhost').value,enabled:$('men').checked});
   r?toast('✔ MQTT сохранён'):toast('⚠ Ошибка сохранения MQTT');
   setTimeout(mqttStat,2000);
 };
@@ -1462,6 +1506,198 @@ api('/api/ota').then(o=>{
   }
 });
 
+/* ==== Автомations ==== */
+let auDb={automations:[],states:{}};
+async function automationsLoad(){
+  auDb=await api('/api/automations')||{automations:[],states:{}};
+  const list=$('alist');
+  const arr=auDb.automations||[];
+  if(!arr.length){list.innerHTML='<div class="empty">Нет автоматизаций — нажмите «Добавить»</div>';return}
+  list.innerHTML=arr.map(a=>{
+    const st=a.active?'<span class="tg s">ON</span>':'<span class="tg f">OFF</span>';
+    return `<div class="it" data-auid="${H(a.uuid)}"><div><span class="nm">${H(a.name)}</span> ${st}<div class="me">${H(a.mode||'single')} · триггеров ${(a.triggers||[]).length} · действий ${(a.actions||[]).length}</div></div><span class="btns"><button class="edt" title="Править" aria-label="Править ${H(a.name)}">✎</button><button class="del" title="Удалить" aria-label="Удалить ${H(a.name)}">✕</button></span></div>`;
+  }).join('');
+}
+$('alist').onclick=e=>{
+  const it=e.target.closest('.it');if(!it)return;
+  const id=it.dataset.auid;
+  if(e.target.closest('.del'))return delAutomation(id);
+  openAutomation(id);
+};
+async function delAutomation(id){
+  if(!confirm('Удалить автоматизацию?'))return;
+  const r=await POST('/api/automations/remove',{uuid:id});
+  if(r&&r.status==='ok'){toast('✔ Автоматизация удалена');automationsLoad();}
+  else toast('⚠ Не удалось удалить');
+}
+
+let auEdit=null,auCurrent={};
+function openAutomation(id){
+  auEdit=null;
+  if(id){
+    const a=(auDb.automations||[]).find(x=>x.uuid===id);
+    if(!a)return;
+    auCurrent=JSON.parse(JSON.stringify(a));
+    auEdit=id;
+  }else{
+    auCurrent={mode:'single',active:true,log:false,debounce:0,triggers:[],conditions:[],actions:[]};
+    auEdit=null;
+  }
+  $('ahd').textContent=auEdit?'Править':'Новая автоматизация';
+  $('aname').value=auCurrent.name||'';
+  $('amode').value=auCurrent.mode||'single';
+  $('adeb').value=auCurrent.debounce||0;
+  $('aact').checked=auCurrent.active!==false;
+  $('alog').checked=!!auCurrent.log;
+  renderTriggers();renderConditions();renderActions();
+  $('amodal').classList.add('on');
+}
+function closeAu(){$('amodal').classList.remove('on');auCurrent={};auEdit=null;}
+$('aopen').onclick=()=>openAutomation(null);
+$('ax').onclick=$('acancel').onclick=closeAu;
+
+function stmtRow(item,types){
+  let html='<select data-key="stmt">';
+  for(const t of types)html+=`<option value="${t}"${item[t]!==undefined?' selected':''}>${t}</option>`;
+  html+='</select><input data-key="value" placeholder="значение" value="';
+  let val='';
+  for(const t of types)if(item[t]!==undefined){val=JSON.stringify(item[t]);break}
+  html+=H(val)+'">';
+  return html;
+}
+function baseFields(item,kind){
+  let h='';
+  if(kind==='property'){
+    h+=`<label>endpoint<input data-key="endpoint" value="${H(item.endpoint||'')}"></label>`;
+    h+=`<label>property<input data-key="property" value="${H(item.property||'')}"></label>`;
+  }else if(kind==='mqtt'){
+    h+=`<label>topic<input data-key="topic" value="${H(item.topic||'')}"></label>`;
+    h+=`<label>property<input data-key="property" value="${H(item.property||'')}"></label>`;
+  }else if(kind==='state'){
+    h+=`<label>state<input data-key="state" value="${H(item.state||'')}"></label>`;
+  }else if(kind==='time'){
+    h+=`<label>time<input data-key="time" value="${H(item.time||'')}"></label>`;
+  }else if(kind==='interval'){
+    h+=`<label>interval<input type="number" data-key="interval" value="${item.interval||0}"></label>`;
+    h+=`<label>offset<input type="number" data-key="offset" value="${item.offset||0}"></label>`;
+  }else if(kind==='date'){
+    h+=`<label>date<input data-key="date" value="${H(item.date||'')}"></label>`;
+  }else if(kind==='week'){
+    h+=`<label>days<input data-key="days" value="${H((item.days||[]).join(','))}" placeholder="1,2,3,7"></label>`;
+  }
+  return h;
+}
+
+function renderList(containerId,arr,kind){
+  const c=$(containerId);if(!c)return;
+  if(!arr.length){c.innerHTML='<div class="empty sm">нет элементов</div>';return}
+  const stmtTypes=(kind==='time'||kind==='date')?['equals','differs','above','below','between','outside']:
+    (kind==='trigger'?['equals','differs','above','below','between','outside','changes','updates']:
+    ['equals','differs','above','below','between','outside']);
+  c.innerHTML=arr.map((it,i)=>{
+    let h=`<div class="it" data-idx="${i}">`;
+    h+=baseFields(it,kind==='action'?(it.type||'property'):kind);
+    const t=kind==='action'?(it.type||'property'):kind;
+    if(t!=='delay'&&t!=='week')h+=stmtRow(it,stmtTypes);
+    if(t==='delay')h+=`<label>delay, с<input type="number" data-key="delay" value="${it.delay||0}"></label>`;
+    if(t==='property'||t==='mqtt'){
+      h+=`<label>hold<input type="number" data-key="hold" value="${it.hold||0}" placeholder="сек"></label>`;
+      h+=`<label class="sw"><span>force</span><input type="checkbox" data-key="force"${it.force?' checked':''}><i class="tk"></i></label>`;
+    }
+    h+=`<label class="sw"><span>active</span><input type="checkbox" data-key="active"${it.active!==false?' checked':''}><i class="tk"></i></label>`;
+    h+=`<button class="del" data-act="del" title="Удалить">✕</button>`;
+    h+='</div>';
+    return h;
+  }).join('');
+  c.querySelectorAll('input,select').forEach(el=>el.onchange=()=>collectAu());
+  c.querySelectorAll('button[data-act="del"]').forEach(b=>b.onclick=e=>{
+    const idx=+e.target.closest('.it').dataset.idx;
+    if(kind==='trigger')auCurrent.triggers.splice(idx,1);
+    else if(kind==='condition')auCurrent.conditions.splice(idx,1);
+    else auCurrent.actions.splice(idx,1);
+    collectAu();renderTriggers();renderConditions();renderActions();
+  });
+
+function collectAu(){
+  auCurrent.name=$('aname').value.trim();
+  auCurrent.mode=$('amode').value;
+  auCurrent.debounce=+$('adeb').value||0;
+  auCurrent.active=$('aact').checked;
+  auCurrent.log=$('alog').checked;
+  const read=(containerId,kind)=>{
+    const arr=[];
+    $(containerId).querySelectorAll('.it').forEach(el=>{
+      const type=kind==='action'?(el.querySelector('[data-key="type"]')?.value||'property'):kind;
+      const o={type:type,active:true};
+      el.querySelectorAll('[data-key]').forEach(k=>{
+        const name=k.dataset.key;
+        if(name==='stmt'||name==='type')return;
+        if(name==='active'||name==='force'){o[name]=k.checked;return}
+        let v=k.value;
+        if(k.type==='number')v=+v;
+        if(v===''||v===undefined)return;
+        if(name==='days')o[name]=v.split(',').map(x=>+x).filter(x=>!isNaN(x));
+        else o[name]=v;
+      });
+      const sel=el.querySelector('[data-key="stmt"]');
+      if(sel){const st=sel.value;if(st){const inp=el.querySelector('[data-key="value"]');let v=inp.value;try{v=JSON.parse(v)}catch(_){}o[st]=v;}}
+      arr.push(o);
+    });
+    return arr;
+  };
+  auCurrent.triggers=read('atrig','trigger');
+  auCurrent.conditions=read('acond','condition');
+  auCurrent.actions=read('aact','action');
+}
+function renderTriggers(){renderList('atrig',auCurrent.triggers,'trigger')}
+function renderConditions(){renderList('acond',auCurrent.conditions,'condition')}
+function renderActions(){renderList('aact',auCurrent.actions,'action')}
+function addItem(kind,type){
+  let o={type:type,active:true};
+  if(type==='property'){o.endpoint='';o.property='';o.equals=''}
+  else if(type==='mqtt'){o.topic='';o.property='';o.equals=''}
+  else if(type==='state'){o.state='';o.equals=''}
+  else if(type==='time'){o.time='';o.equals=''}
+  else if(type==='interval'){o.interval=15;o.offset=0}
+  else if(type==='date'){o.date='';o.equals=''}
+  else if(type==='week'){o.days=[1,2,3,4,5,6,7]}
+  else if(type==='delay'){o.delay=1}
+  if(kind==='trigger')auCurrent.triggers.push(o);
+  else if(kind==='condition')auCurrent.conditions.push(o);
+  else auCurrent.actions.push(o);
+  collectAu();renderTriggers();renderConditions();renderActions();
+}
+$('atadd').onclick=()=>addItem('trigger','property');
+$('ataddm').onclick=()=>addItem('trigger','mqtt');
+$('atadds').onclick=()=>addItem('trigger','state');
+$('ataddt').onclick=()=>addItem('trigger','time');
+$('ataddi').onclick=()=>addItem('trigger','interval');
+$('acadd').onclick=()=>addItem('condition','property');
+$('acaddm').onclick=()=>addItem('condition','mqtt');
+$('acadds').onclick=()=>addItem('condition','state');
+$('acaddd').onclick=()=>addItem('condition','date');
+$('acaddt').onclick=()=>addItem('condition','time');
+$('acaddw').onclick=()=>addItem('condition','week');
+$('aaadd').onclick=()=>addItem('action','property');
+$('aaaddm').onclick=()=>addItem('action','mqtt');
+$('aaadds').onclick=()=>addItem('action','state');
+$('aaaddd').onclick=()=>addItem('action','delay');
+$('asav').onclick=async()=>{
+  collectAu();
+  if(!auCurrent.name){toast('⚠ Введите название');return}
+  if(!auCurrent.triggers.length){toast('⚠ Добавьте хотя бы один триггер');return}
+  if(!auCurrent.actions.length){toast('⚠ Добавьте хотя бы одно действие');return}
+  if(!auEdit)delete auCurrent.uuid;
+  const r=await POST('/api/automations',auCurrent);
+  if(r&&r.status==='ok'){toast('✔ Сохранено');closeAu();automationsLoad();}
+  else toast('⚠ Ошибка сохранения');
+};
+$('aimport').onclick=async()=>{
+  const s=prompt('Вставьте JSON автоматизации для импорта:');if(!s)return;
+  try{const o=JSON.parse(s);Object.assign(auCurrent,o);renderTriggers();renderConditions();renderActions();}catch(_){toast('⚠ Некорректный JSON')}
+};
+
+}
 /* --- serial console → консоль браузера (DevTools): WebSocket /api/log/ws.
        httpd однопоточный, поэтому браузер сам опрашивает пустыми кадрами
        каждые 250 мс — на каждый кадр приходят недостающие строки. --- */
