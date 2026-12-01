@@ -112,34 +112,39 @@ bool SensorManager::reload(const SensorSystemConfig &cfg) {
 /* Общий код опроса: readAll() — все датчики принудительно, pollDue() —
    только те, у кого истёк их poll_interval_ms. */
 bool SensorManager::poll(std::map<std::string, SensorDataMap> &out, bool only_due) const {
-    std::lock_guard<std::mutex> lock(mtx_);
-    out.clear();
-    /* Монотонное время в мс (esp_timer): не зависит от тиков и их переполнения */
-    const int64_t now_ms = esp_timer_get_time() / 1000;
-    for (const auto &s : sensors_) {
-        /* Период опроса датчика из его конфигурации (poll_interval_ms);
-           0 — опрашивать на каждом такте цикла */
-        uint32_t interval = s->intervalMs();
-        if (interval == 0) interval = POLL_TICK_MS;
+    {
+        std::lock_guard<std::mutex> lock(mtx_);
+        out.clear();
+        /* Монотонное время в мс (esp_timer): не зависит от тиков и их переполнения */
+        const int64_t now_ms = esp_timer_get_time() / 1000;
+        for (const auto &s : sensors_) {
+            /* Период опроса датчика из его конфигурации (poll_interval_ms);
+               0 — опрашивать на каждом такте цикла */
+            uint32_t interval = s->intervalMs();
+            if (interval == 0) interval = POLL_TICK_MS;
 
-        const auto lp = last_poll_ms_.find(s->id());
-        const bool first = (lp == last_poll_ms_.end());
-        const int64_t elapsed = first ? 0 : (now_ms - lp->second);
-        if (only_due && !first && elapsed < (int64_t)interval)
-            continue;               /* период не истёк — берём предыдущее значение из кэша */
+            const auto lp = last_poll_ms_.find(s->id());
+            const bool first = (lp == last_poll_ms_.end());
+            const int64_t elapsed = first ? 0 : (now_ms - lp->second);
+            if (only_due && !first && elapsed < (int64_t)interval)
+                continue;               /* период не истёк — берём предыдущее значение из кэша */
 
-        SensorDataMap data;
-        /* Сбой чтения не двигает расписание: кэш не трогаем, повтор — на
-           следующем такте (свои повторы/диагностику ведёт сами адаптеры) */
-        if (!s->readData(data)) continue;
+            SensorDataMap data;
+            /* Сбой чтения не двигает расписание: кэш не трогаем, повтор — на
+               следующем такте (свои повторы/диагностику ведёт сами адаптеры) */
+            if (!s->readData(data)) continue;
 
-        out[s->id()] = data;
-        latest_[s->id()] = data;
-        last_poll_ms_[s->id()] = now_ms;
+            out[s->id()] = data;
+            latest_[s->id()] = data;
+            last_poll_ms_[s->id()] = now_ms;
+        }
+    }
 
-        if (s_automation) {
+    /* Callbacks can access SensorManager; invoke them after releasing mtx_. */
+    if (s_automation) {
+        for (const auto &[sensorId, data] : out) {
             for (const auto &kv : data) {
-                s_automation->onSensorUpdate(s->id(), AutomationValue((double)kv.second));
+                s_automation->onSensorUpdate(sensorId, kv.first, AutomationValue((double)kv.second));
             }
             if (mqtt_manager_status().connected) {
                 cJSON *o = cJSON_CreateObject();

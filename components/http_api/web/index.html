@@ -122,6 +122,15 @@ input:focus,select:focus{outline:0;border-color:var(--color-warning);box-shadow:
 .it{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 8px;border:1px solid var(--border-main);border-radius:var(--border-radius);background:var(--background-main);transition:.15s;cursor:pointer}
 .it:hover{border-color:var(--color-warning);background:var(--background-hover)}
 .it.sel{border-color:var(--color-warning)!important;background:var(--highlight-main)}
+#amodal .it{display:flex;flex-wrap:wrap;align-items:flex-end;gap:10px;cursor:default}
+#amodal .it:hover{border-color:var(--border-main);background:var(--background-main)}
+#amodal .it label{margin:0;min-width:120px;flex:1 1 160px}
+#amodal .it label.w{flex:1 1 100%}
+#amodal .it label:not(.sw){display:grid;gap:5px;font-size:.72rem;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--color-shade)}
+#amodal .it label.sw{display:flex;flex:0 0 auto;min-width:auto;align-items:center;gap:8px}
+#amodal .it textarea{width:100%;min-height:44px;padding:6px 8px;border:1px solid var(--border-main);border-radius:var(--border-radius);background:var(--background-main);color:var(--color-main);font:inherit;resize:vertical}
+#amodal .it textarea:focus{outline:0;border-color:var(--color-warning);box-shadow:0 0 0 2px var(--highlight-error)}
+#amodal .it .del{margin-left:auto}
 .dot.warn{background:var(--color-warning);box-shadow:0 0 10px rgba(251,176,64,.4)}
 .nm{font-weight:600;color:var(--color-highlight)}
 .me{font-size:.78rem;color:var(--color-shade);margin-top:2px;line-height:1.5}
@@ -449,7 +458,6 @@ body.net-off #tiles{opacity:.55}
     <div class="mhd"><h2 id="ahd">Автоматизация</h2><button class="ib" id="ax" title="Закрыть">✕</button></div>
     <div class="f" id="aform">
       <label class="w">Название<input id="aname" placeholder="свет в коридоре"></label>
-      <label>Режим<select id="amode"><option value="single">single</option><option value="restart">restart</option><option value="queued">queued</option><option value="parallel">parallel</option></select></label>
       <label>Debounce, с<input id="adeb" type="number" value="0"></label>
       <label class="sw"><span>Активна</span><input type="checkbox" id="aact" checked><i class="tk"></i></label>
       <label class="sw"><span>Лог</span><input type="checkbox" id="alog"><i class="tk"></i></label>
@@ -457,7 +465,7 @@ body.net-off #tiles{opacity:.55}
     <div class="card" style="margin-top:12px">
       <h2>Триггеры</h2>
       <div id="atrig" class="lst"></div>
-      <div class="act"><button class="b gh" id="atadd">＋ property</button><button class="b gh" id="ataddm">＋ mqtt</button><button class="b gh" id="atadds">＋ state</button><button class="b gh" id="ataddt">＋ time</button><button class="b gh" id="ataddi">＋ interval</button></div>
+      <div class="act"><button class="b gh" id="atadd">＋ property</button><button class="b gh" id="ataddm">＋ mqtt</button><button class="b gh" id="atadds">＋ state</button><button class="b gh" id="ataddt">＋ time</button><button class="b gh" id="ataddi">＋ interval</button><button class="b gh" id="ataddst">＋ startup</button></div>
     </div>
     <div class="card" style="margin-top:12px">
       <h2>Условия</h2>
@@ -466,8 +474,8 @@ body.net-off #tiles{opacity:.55}
     </div>
     <div class="card" style="margin-top:12px">
       <h2>Действия</h2>
-      <div id="aact" class="lst"></div>
-      <div class="act"><button class="b gh" id="aaadd">＋ property</button><button class="b gh" id="aaaddm">＋ mqtt</button><button class="b gh" id="aaadds">＋ state</button><button class="b gh" id="aaaddd">＋ delay</button></div>
+      <div id="aactions" class="lst"></div>
+      <div class="act"><button class="b gh" id="aaadd">＋ property</button><button class="b gh" id="aaaddm">＋ mqtt</button><button class="b gh" id="aaadds">＋ state</button><button class="b gh" id="aaaddd">＋ delay</button><button class="b gh" id="aaaddlua">＋ lua</button></div>
     </div>
     <div class="act" style="margin-top:16px">
       <button class="b" id="asav">✔ Сохранить</button>
@@ -1081,6 +1089,7 @@ async function scriptsLoad(){
   const ls=await api('/api/scripts');
   sfs=Array.isArray(ls)?ls:(ls&&ls.scripts)||[];
   sfs.sort((a,b)=>a.name<b.name?-1:1);
+  refreshLuaActionScriptOptions();
   const rows=sfs.map(f=>{
     const[tx,cl]=hBadge(f);
     return `<div class="it${cur.name===f.name?' sel':''}" data-f="${H(f.name)}"><div><div class="nm"><span class="tg ${cl}" title="${hTitle(f)}">${tx}</span>${H(f.name)}${f.fx_active?' <b style="color:var(--color-highlight)">▶</b>':''}</div><div class="me">${f.size} Б · ${f.used_by&&f.used_by.length?'используется: '+H(f.used_by.join(', ')):'<span style="color:var(--color-shade)">не привязан</span>'}${sexec(f)}</div>${f.error?'<div class="me warn">⚠ '+H(f.error)+'</div>':''}</div></div>`;
@@ -1538,6 +1547,13 @@ function openAutomation(id){
     const a=(auDb.automations||[]).find(x=>x.uuid===id);
     if(!a)return;
     auCurrent=JSON.parse(JSON.stringify(a));
+    if(auCurrent.conditions===undefined)auCurrent.conditions=[];
+    for(const trigger of auCurrent.triggers||[]){
+      if(trigger.type==='interval'&&trigger.intervalUnit!=='seconds'){
+        trigger.interval=Number(trigger.interval)>0?Number(trigger.interval)*60:10;
+        trigger.intervalUnit='seconds';
+      }
+    }
     auEdit=id;
   }else{
     auCurrent={mode:'single',active:true,log:false,debounce:0,triggers:[],conditions:[],actions:[]};
@@ -1545,45 +1561,123 @@ function openAutomation(id){
   }
   $('ahd').textContent=auEdit?'Править':'Новая автоматизация';
   $('aname').value=auCurrent.name||'';
-  $('amode').value=auCurrent.mode||'single';
   $('adeb').value=auCurrent.debounce||0;
   $('aact').checked=auCurrent.active!==false;
   $('alog').checked=!!auCurrent.log;
   renderTriggers();renderConditions();renderActions();
+  loadTele().then(()=>{renderTriggers();renderConditions();renderActions();});
   $('amodal').classList.add('on');
 }
 function closeAu(){$('amodal').classList.remove('on');auCurrent={};auEdit=null;}
 $('aopen').onclick=()=>openAutomation(null);
 $('ax').onclick=$('acancel').onclick=closeAu;
 
-function stmtRow(item,types){
-  let html='<select data-key="stmt">';
-  for(const t of types)html+=`<option value="${t}"${item[t]!==undefined?' selected':''}>${t}</option>`;
-  html+='</select><input data-key="value" placeholder="значение" value="';
+function propertyOptions(selEndpoint,selProperty){
+  let opts='';
+  const seen=new Object();
+  const add=(sid,prop,label)=>{
+    const key=sid+'|'+prop;
+    if(seen[key])return;seen[key]=1;
+    const selected=(sid===selEndpoint&&prop===selProperty)?' selected':'';
+    opts+=`<option value="${H(sid)}|${H(prop)}"${selected}>${H(label)}</option>`;
+  };
+  for(const s of (cfg.sensors||[])){
+    const t=tele[s.id]||{};
+    for(const p in t)add(s.id,p,s.id+' → '+p);
+  }
+  for(const sid in tele){
+    const t=tele[sid]||{};
+    for(const p in t)add(sid,p,sid+' → '+p);
+  }
+  if(!opts)opts='<option value="" disabled>нет данных — откройте вкладку «Сенсоры»</option>';
+  return opts;
+}
+function propSelect(item,kind){
+  const ep=item.endpoint||'';
+  const sid=ep.includes('/')?ep.split('/').pop():ep;
+  const pr=item.property||'';
+  return `<label class="w">Датчик / параметр<select data-key="propSel" data-kind="${kind}">${propertyOptions(sid,pr)}</select></label>`+
+         `<input type="hidden" data-key="endpoint" value="${H(ep)}">`+
+         `<input type="hidden" data-key="property" value="${H(pr)}">`;
+}
+function triggerStatementRow(item,types=['equals','differs','above','below','between','outside','changes','updates']){
+  let html='<label class="w">Условие<select data-key="stmt">';
   let val='';
-  for(const t of types)if(item[t]!==undefined){val=JSON.stringify(item[t]);break}
-  html+=H(val)+'">';
+  for(const t of types){
+    const selected=item[t]!==undefined?' selected':'';
+    html+=`<option value="${t}"${selected}>${t}</option>`;
+    if(selected&&item[t]!=='')val=JSON.stringify(item[t]);
+  }
+  html+='</select></label>';
+  return html+`<label class="w">Значение<textarea data-key="value" rows="2">${H(val)}</textarea></label>`;
+}
+function conditionDateTimeRow(item,type,types){
+  const statement=types.find(t=>item[t]!==undefined)||'equals';
+  const savedValue=item[statement];
+  const value=savedValue!==undefined&&savedValue!==''?savedValue:(type==='date'?item.date:item.time)||'';
+  let html='<label class="w">Условие<select data-key="stmt">';
+  for(const t of types)html+=`<option value="${t}"${t===statement?' selected':''}>${t}</option>`;
+  const label=type==='date'?'Дата (ДД или ДД.ММ)':'Время';
+  const inputType=type==='time'?'time':'text';
+  html+=`</select></label><label class="w">${label}<input type="${inputType}" data-key="value" value="${H(value)}"${type==='date'?' placeholder="ДД или ДД.ММ"':''}></label>`;
   return html;
 }
-function baseFields(item,kind){
+function triggerFields(item,type){
+  let h='';
+  if(type==='property'){
+    h+=propSelect(item,type);
+  }else if(type==='mqtt'){
+    h+=`<label class="w">Topic<input data-key="topic" value="${H(item.topic||'')}" placeholder="test/status"></label>`;
+    h+=`<label class="w">Property (опц.)<input data-key="property" value="${H(item.property||'')}" placeholder="ключ JSON"></label>`;
+  }else if(type==='state'){
+    h+=`<label class="w">Имя состояния<input data-key="state" value="${H(item.state||'')}" placeholder="имя состояния"></label>`;
+  }else if(type==='time'){
+    h+=`<label class="w">Время<input type="time" data-key="time" value="${H(item.time===undefined?'12:00':item.time)}"></label>`;
+  }else if(type==='interval'){
+    h+=`<label>Интервал, с<input type="number" data-key="interval" value="${item.interval===undefined?10:item.interval}" min="1" step="1"></label>`;
+    h+=`<label>Смещение от полуночи, мин<input type="number" data-key="offset" value="${item.offset||0}" min="0" step="1"></label>`;
+    h+=`<input type="hidden" data-key="intervalUnit" value="seconds">`;
+  }
+  if(type==='property'||type==='mqtt'||type==='state')h+=triggerStatementRow(item);
+  h+=`<label class="w">Имя триггера<input data-key="name" value="${H(item.name||'')}"></label>`;
+  if(type==='property'||type==='mqtt')
+    h+=`<input type="checkbox" data-key="startup" hidden${item.startup!==false?' checked':''}>`;
+  if(type==='property'||type==='mqtt'||type==='state')
+    h+=`<input type="checkbox" data-key="force" hidden${item.force?' checked':''}>`;
+  return h;
+}
+function stmtRow(item,types){
+  let html='<select data-key="stmt">';
+  let val='';
+  for(const t of types){const selected=item[t]!==undefined?' selected':'';html+=`<option value="${t}"${selected}>${t}</option>`;if(selected)val=JSON.stringify(item[t]);}
+  html+=`</select><input data-key="value" placeholder="значение" value="${H(val)}">`;
+  return html;
+}
+function actionStmtRow(item,types){
+  let html='<select data-key="stmt">';
+  let val='';
+  for(const t of types){const selected=item[t]!==undefined?' selected':'';html+=`<option value="${t}"${selected}>${t}</option>`;if(selected)val=JSON.stringify(item[t]);}
+  html+=`</select><input data-key="value" placeholder="значение" value="${H(val)}">`;
+  return html;
+}
+function baseFields(item,kind,section){
   let h='';
   if(kind==='property'){
-    h+=`<label>endpoint<input data-key="endpoint" value="${H(item.endpoint||'')}"></label>`;
-    h+=`<label>property<input data-key="property" value="${H(item.property||'')}"></label>`;
+    h+=propSelect(item,kind);
   }else if(kind==='mqtt'){
-    h+=`<label>topic<input data-key="topic" value="${H(item.topic||'')}"></label>`;
-    h+=`<label>property<input data-key="property" value="${H(item.property||'')}"></label>`;
+    h+=`<label class="w">Topic<input data-key="topic" value="${H(item.topic||'')}" placeholder="test/status"></label>`;
+    if(section!=='action')h+=`<label>Property (опц.)<input data-key="property" value="${H(item.property||'')}" placeholder="ключ JSON"></label>`;
   }else if(kind==='state'){
-    h+=`<label>state<input data-key="state" value="${H(item.state||'')}"></label>`;
+    h+=`<label class="w">Имя состояния<input data-key="state" value="${H(item.state||'')}" placeholder="имя состояния"></label>`;
   }else if(kind==='time'){
-    h+=`<label>time<input data-key="time" value="${H(item.time||'')}"></label>`;
+    h+=`<label class="w">Time<input data-key="time" value="${H(item.time||'')}" placeholder="HH:MM"></label>`;
   }else if(kind==='interval'){
-    h+=`<label>interval<input type="number" data-key="interval" value="${item.interval||0}"></label>`;
-    h+=`<label>offset<input type="number" data-key="offset" value="${item.offset||0}"></label>`;
+    h+=`<label>Интервал, мин<input type="number" data-key="interval" value="${item.interval||15}" min="1"></label>`;
+    h+=`<label>Смещение, мин<input type="number" data-key="offset" value="${item.offset||0}"></label>`;
   }else if(kind==='date'){
-    h+=`<label>date<input data-key="date" value="${H(item.date||'')}"></label>`;
+    h+=`<label class="w">Дата (ДД или ДД.ММ)<input data-key="date" value="${H(item.date||'')}" placeholder="ДД или ДД.ММ"></label>`;
   }else if(kind==='week'){
-    h+=`<label>days<input data-key="days" value="${H((item.days||[]).join(','))}" placeholder="1,2,3,7"></label>`;
+    h+=`<label class="w">Дни недели (1-7, через запятую)<input data-key="days" value="${H((item.days||[]).join(','))}" placeholder="1,2,3,7"></label>`;
   }
   return h;
 }
@@ -1591,48 +1685,74 @@ function baseFields(item,kind){
 function renderList(containerId,arr,kind){
   const c=$(containerId);if(!c)return;
   if(!arr.length){c.innerHTML='<div class="empty sm">нет элементов</div>';return}
-  const stmtTypes=(kind==='time'||kind==='date')?['equals','differs','above','below','between','outside']:
-    (kind==='trigger'?['equals','differs','above','below','between','outside','changes','updates']:
-    ['equals','differs','above','below','between','outside']);
+  const condTypes=['equals','differs','above','below','between','outside'];
+  const actPropTypes=['value','increase','decrease'];
   c.innerHTML=arr.map((it,i)=>{
-    let h=`<div class="it" data-idx="${i}">`;
-    h+=baseFields(it,kind==='action'?(it.type||'property'):kind);
-    const t=kind==='action'?(it.type||'property'):kind;
-    if(t!=='delay'&&t!=='week')h+=stmtRow(it,stmtTypes);
-    if(t==='delay')h+=`<label>delay, с<input type="number" data-key="delay" value="${it.delay||0}"></label>`;
-    if(t==='property'||t==='mqtt'){
-      h+=`<label>hold<input type="number" data-key="hold" value="${it.hold||0}" placeholder="сек"></label>`;
-      h+=`<label class="sw"><span>force</span><input type="checkbox" data-key="force"${it.force?' checked':''}><i class="tk"></i></label>`;
+    const t=(kind==='action'||kind==='trigger'||kind==='condition')?(it.type||'property'):kind;
+    let h=`<div class="it" data-idx="${i}" data-type="${t}">`;
+    if(kind==='trigger'){
+      h+=triggerFields(it,t);
+    }else{
+      if(!(kind==='condition'&&(t==='date'||t==='time')))h+=baseFields(it,t,kind);
+      if(t!=='delay'&&t!=='week'){
+        if(kind==='action'){
+          if(t==='property'||t==='state')h+=actionStmtRow(it,actPropTypes);
+          else if(t==='mqtt')h+=`<label class="w">Message<input data-key="message" value="${H(it.message||'')}" placeholder="тело сообщения"></label>`;
+          else if(t==='lua')h+=luaScriptField(it,i);
+        }else if(t==='date'||t==='time'){
+          h+=conditionDateTimeRow(it,t,condTypes);
+        }else if(t==='property'||t==='mqtt'||t==='state'){
+          h+=triggerStatementRow(it,condTypes);
+        }else{
+          h+=stmtRow(it,condTypes);
+        }
+      }
+      if(t==='delay')h+=`<label>Задержка, с<input type="number" data-key="delay" value="${it.delay||0}" min="0"></label>`;
+      if(t==='property'||t==='mqtt'){
+        h+=`<input type="checkbox" data-key="force" hidden${it.force?' checked':''}>`;
+      }
+      if(kind==='action')
+        h+=`<label class="w">Имя триггера<input data-key="triggerName" value="${H(it.triggerName||'')}" placeholder="имя триггера"></label>`;
     }
-    h+=`<label class="sw"><span>active</span><input type="checkbox" data-key="active"${it.active!==false?' checked':''}><i class="tk"></i></label>`;
+    h+=`<label class="sw"><span>Active</span><input type="checkbox" data-key="active"${it.active!==false?' checked':''}><i class="tk"></i></label>`;
     h+=`<button class="del" data-act="del" title="Удалить">✕</button>`;
     h+='</div>';
     return h;
   }).join('');
-  c.querySelectorAll('input,select').forEach(el=>el.onchange=()=>collectAu());
+  c.querySelectorAll('input,select,textarea').forEach(el=>el.onchange=()=>collectAu());
+  c.querySelectorAll('[data-key="propSel"]').forEach(sel=>{
+    const update=()=>{
+      const [sid,prop]=(sel.value||'|').split('|');
+      const wrap=sel.closest('.it');
+      wrap.querySelector('[data-key="endpoint"]').value=sid||'';
+      wrap.querySelector('[data-key="property"]').value=prop||'';
+    };
+    sel.onchange=update;update();
+  });
   c.querySelectorAll('button[data-act="del"]').forEach(b=>b.onclick=e=>{
+    collectAu();
     const idx=+e.target.closest('.it').dataset.idx;
     if(kind==='trigger')auCurrent.triggers.splice(idx,1);
     else if(kind==='condition')auCurrent.conditions.splice(idx,1);
     else auCurrent.actions.splice(idx,1);
-    collectAu();renderTriggers();renderConditions();renderActions();
+    renderTriggers();renderConditions();renderActions();
   });
 
+}
 function collectAu(){
   auCurrent.name=$('aname').value.trim();
-  auCurrent.mode=$('amode').value;
   auCurrent.debounce=+$('adeb').value||0;
   auCurrent.active=$('aact').checked;
   auCurrent.log=$('alog').checked;
   const read=(containerId,kind)=>{
     const arr=[];
     $(containerId).querySelectorAll('.it').forEach(el=>{
-      const type=kind==='action'?(el.querySelector('[data-key="type"]')?.value||'property'):kind;
+      const type=(kind==='action'||kind==='trigger'||kind==='condition')?(el.dataset.type||'property'):kind;
       const o={type:type,active:true};
       el.querySelectorAll('[data-key]').forEach(k=>{
         const name=k.dataset.key;
-        if(name==='stmt'||name==='type')return;
-        if(name==='active'||name==='force'){o[name]=k.checked;return}
+        if(name==='stmt'||name==='value'||name==='propSel'||name==='type')return;
+        if(name==='active'||name==='force'||name==='startup'){o[name]=k.checked;return}
         let v=k.value;
         if(k.type==='number')v=+v;
         if(v===''||v===undefined)return;
@@ -1640,38 +1760,62 @@ function collectAu(){
         else o[name]=v;
       });
       const sel=el.querySelector('[data-key="stmt"]');
-      if(sel){const st=sel.value;if(st){const inp=el.querySelector('[data-key="value"]');let v=inp.value;try{v=JSON.parse(v)}catch(_){}o[st]=v;}}
+      if(sel){const st=sel.value;if(st){const inp=el.querySelector('[data-key="value"]');let v=inp?inp.value:'';try{v=JSON.parse(v)}catch(_){}o[st]=v;}}
       arr.push(o);
     });
     return arr;
   };
   auCurrent.triggers=read('atrig','trigger');
+  for(const trigger of auCurrent.triggers)
+    if(trigger.type==='time')trigger.equals=trigger.time||'';
   auCurrent.conditions=read('acond','condition');
-  auCurrent.actions=read('aact','action');
+  auCurrent.actions=read('aactions','action');
 }
 function renderTriggers(){renderList('atrig',auCurrent.triggers,'trigger')}
 function renderConditions(){renderList('acond',auCurrent.conditions,'condition')}
-function renderActions(){renderList('aact',auCurrent.actions,'action')}
+function renderActions(){renderList('aactions',auCurrent.actions,'action')}
+function luaScriptOptions(script){
+  const scripts=sfs.filter(f=>/^[A-Za-z0-9_-]{1,43}\.lua$/.test(f.name)&&hupd(f));
+  const opts=['<option value="">— выберите скрипт —</option>'];
+  if(script&&!scripts.some(f=>f.name===script))
+    opts.push(`<option value="${H(script)}" selected>${H(script)} (нет в списке)</option>`);
+  opts.push(...scripts.map(f=>`<option value="${H(f.name)}"${f.name===script?' selected':''}>${H(f.name)}</option>`));
+  return opts.join('');
+}
+function luaScriptField(item,index){
+  const id=`lua-script-${index}`;
+  return `<label class="w" for="${id}">Lua скрипт<select id="${id}" data-key="script" required>${luaScriptOptions(item.script||'')}</select></label>`;
+}
+function refreshLuaActionScriptOptions(){
+  document.querySelectorAll('#aactions [data-key="script"]').forEach(select=>{
+    const script=select.value;
+    select.innerHTML=luaScriptOptions(script);
+    select.value=script;
+  });
+}
 function addItem(kind,type){
+  collectAu();
   let o={type:type,active:true};
   if(type==='property'){o.endpoint='';o.property='';o.equals=''}
-  else if(type==='mqtt'){o.topic='';o.property='';o.equals=''}
+  else if(type==='mqtt'){o.topic='';o.message=''}
   else if(type==='state'){o.state='';o.equals=''}
-  else if(type==='time'){o.time='';o.equals=''}
-  else if(type==='interval'){o.interval=15;o.offset=0}
+  else if(type==='time'){o.time=kind==='trigger'?'12:00':'';if(kind!=='trigger')o.equals=''}
+  else if(type==='interval'){o.interval=10;o.offset=0;o.intervalUnit='seconds'}
   else if(type==='date'){o.date='';o.equals=''}
-  else if(type==='week'){o.days=[1,2,3,4,5,6,7]}
+  else if(type==='week'){o.days=[]}
   else if(type==='delay'){o.delay=1}
+  else if(type==='lua'){o.script=''}
   if(kind==='trigger')auCurrent.triggers.push(o);
   else if(kind==='condition')auCurrent.conditions.push(o);
   else auCurrent.actions.push(o);
-  collectAu();renderTriggers();renderConditions();renderActions();
+  renderTriggers();renderConditions();renderActions();
 }
 $('atadd').onclick=()=>addItem('trigger','property');
 $('ataddm').onclick=()=>addItem('trigger','mqtt');
 $('atadds').onclick=()=>addItem('trigger','state');
 $('ataddt').onclick=()=>addItem('trigger','time');
 $('ataddi').onclick=()=>addItem('trigger','interval');
+$('ataddst').onclick=()=>addItem('trigger','startup');
 $('acadd').onclick=()=>addItem('condition','property');
 $('acaddm').onclick=()=>addItem('condition','mqtt');
 $('acadds').onclick=()=>addItem('condition','state');
@@ -1682,11 +1826,13 @@ $('aaadd').onclick=()=>addItem('action','property');
 $('aaaddm').onclick=()=>addItem('action','mqtt');
 $('aaadds').onclick=()=>addItem('action','state');
 $('aaaddd').onclick=()=>addItem('action','delay');
+$('aaaddlua').onclick=()=>addItem('action','lua');
 $('asav').onclick=async()=>{
   collectAu();
   if(!auCurrent.name){toast('⚠ Введите название');return}
   if(!auCurrent.triggers.length){toast('⚠ Добавьте хотя бы один триггер');return}
   if(!auCurrent.actions.length){toast('⚠ Добавьте хотя бы одно действие');return}
+  if(auCurrent.actions.some(a=>a.type==='lua'&&!/^[A-Za-z0-9_-]{1,43}\.lua$/.test(a.script||''))){toast('⚠ Выберите Lua-скрипт из списка');return}
   if(!auEdit)delete auCurrent.uuid;
   const r=await POST('/api/automations',auCurrent);
   if(r&&r.status==='ok'){toast('✔ Сохранено');closeAu();automationsLoad();}
@@ -1697,7 +1843,6 @@ $('aimport').onclick=async()=>{
   try{const o=JSON.parse(s);Object.assign(auCurrent,o);renderTriggers();renderConditions();renderActions();}catch(_){toast('⚠ Некорректный JSON')}
 };
 
-}
 /* --- serial console → консоль браузера (DevTools): WebSocket /api/log/ws.
        httpd однопоточный, поэтому браузер сам опрашивает пустыми кадрами
        каждые 250 мс — на каждый кадр приходят недостающие строки. --- */

@@ -48,6 +48,7 @@ static const char *TAG = "http_api";
 static SensorManager *s_manager = nullptr;
 /* Скан I2C-шины (POST /api/i2c/scan) — определён ниже, роут объявляет его раньше */
 static esp_err_t i2c_scan_handler(httpd_req_t *req);
+static std::string read_body(httpd_req_t *req, size_t max_len = 16384);
 static LocalAutomation *s_automation = nullptr;
 
 static std::string automation_hostname() {
@@ -115,6 +116,10 @@ static esp_err_t automation_state_handler(httpd_req_t *req) {
     else s_automation->updateState(name, val);
     httpd_resp_set_type(req, "application/json");
     return httpd_resp_sendstr(req, "{\"status\":\"ok\"}");
+}
+
+void http_api_set_automation(LocalAutomation *automation) {
+    s_automation = automation;
 }
 
 static httpd_handle_t s_server = nullptr;
@@ -229,7 +234,7 @@ static esp_err_t send_web(httpd_req_t *req) {
     return httpd_resp_send(req, (const char *)index_html_gz_start, index_html_gz_end - index_html_gz_start);
 }
 
-static std::string read_body(httpd_req_t *req, size_t max_len = 16384) {
+static std::string read_body(httpd_req_t *req, size_t max_len) {
     int len = req->content_len;
     if (len <= 0 || len > (int)max_len) return std::string();
     std::string body;
@@ -1369,6 +1374,8 @@ static esp_err_t recorder_config_get_handler(httpd_req_t *req) {
     cJSON_AddNumberToObject(o, "hour_total", (double)u.hour_total);
     cJSON_AddNumberToObject(o, "hour_used", (double)u.hour_used);
     cJSON_AddBoolToObject(o, "space_low", u.space_low);
+    cJSON_AddNumberToObject(o, "pending_raw_points", (double)u.pending_raw_points);
+    cJSON_AddNumberToObject(o, "write_errors", (double)u.write_errors);
     char *str = cJSON_PrintUnformatted(o);
     httpd_resp_set_type(req, "application/json");
     esp_err_t r = httpd_resp_send(req, str ? str : "{}", strlen(str ? str : "{}"));
@@ -1757,11 +1764,10 @@ static esp_err_t server_start_once(void) {
        переполнение стека httpd затирает соседние блоки кучи молча и ломает
        пул (Load access fault в heap_caps_get_largest_free_block) */
     config.stack_size = 8192;
-        /* слоты = пары URI+метод: маршрутов 36 (/api/virtual GET+POST,
-           /api/control и /api/ota/upgrade включены); с запасом 40 —
-           /api/backup не выпадал: ранее 28 слотов не хватало и
-           GET+POST /api/backup не регистрировались */
-        config.max_uri_handlers = 44;
+    config.max_open_sockets = 12;       /* 9 клиентских сессий + 3 внутренних сокета HTTPD */
+        /* слоты = пары URI+метод: текущих маршрутов 45 (с автоматизациями);
+           с запасом до 64, чтобы новые эндпоинты не вытесняли старые */
+        config.max_uri_handlers = 64;
     config.lru_purge_enable = true;      /* вытеснять самые старые сессии при нехватке слотов */
     config.keep_alive_enable = true;     /* забирать зависшие подключения */
     config.close_fn = close_fd_cb;

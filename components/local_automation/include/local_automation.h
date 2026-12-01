@@ -37,6 +37,7 @@ struct AutomationTrigger {
     enum Type { Property, Mqtt, State, Time, Interval, Startup } type;
     std::string endpoint, topic, property, stateName, time;
     int interval = 0, offset = 0;
+    bool intervalSeconds = false;
     AutomationStatement statement;
     std::string name;
     int hold = 0;
@@ -47,8 +48,8 @@ struct AutomationTrigger {
 };
 
 struct AutomationCondition {
-    enum Type { Property, Mqtt, State, Date, Time, Week, AND, OR, NOT } type;
-    std::string endpoint, topic, property, stateName, date, time;
+    enum Type { Property, Mqtt, State, Date, Time, Week, Pattern, AND, OR, NOT } type;
+    std::string endpoint, topic, property, stateName, date, time, pattern;
     std::vector<int> days;
     AutomationStatement statement;
     bool active = true;
@@ -56,8 +57,8 @@ struct AutomationCondition {
 };
 
 struct AutomationAction {
-    enum Type { Property, Mqtt, State, Delay } type;
-    std::string endpoint, property, topic, message, stateName;
+    enum Type { Property, Mqtt, State, Delay, Lua } type;
+    std::string endpoint, property, topic, message, stateName, script;
     AutomationStatement statement;
     bool retain = false;
     std::string triggerName;
@@ -100,8 +101,9 @@ public:
 
     void onMqttMessage(const std::string &topic, const std::string &payload);
     void onMqttConnected();
-    void onSensorUpdate(const std::string &sensorId, const AutomationValue &value);
+    void onSensorUpdate(const std::string &sensorId, const std::string &property, const AutomationValue &value);
     void onMinuteTick(int hour, int minute);
+    void onSecondTick(int hour, int minute, int second);
     void onStartup();
 
     // internal trigger dispatch
@@ -111,10 +113,10 @@ public:
                                bool startup);
     void handleTriggerMqtt(const std::string &topic, const std::string &payload, bool startup);
     void handleTriggerTime(int hour, int minute);
-    void handleTriggerInterval(int minutesSinceMidnight);
+    void handleTriggerInterval(int secondsSinceMidnight);
 
 private:
-    mutable std::mutex mtx_;
+    mutable std::recursive_mutex mtx_;
     std::vector<std::shared_ptr<Automation>> automations_;
     std::map<std::string, AutomationValue> states_;
     std::map<std::string, std::string> mqttCache_;
@@ -146,7 +148,8 @@ private:
     void runAutomation(const Automation &a, const AutomationTrigger *trigger,
                        const std::map<std::string, AutomationValue> &meta);
     void runActions(const std::vector<std::shared_ptr<AutomationAction>> &actions,
-                    const std::map<std::string, AutomationValue> &meta);
+                    const std::map<std::string, AutomationValue> &meta,
+                    const std::string &triggerName);
     AutomationValue parsePattern(const std::string &str,
                                  const std::map<std::string, AutomationValue> &meta) const;
 
@@ -156,5 +159,7 @@ private:
     std::string serviceTopic() const { return "automation/" + hostname_; }
     std::string mqttTopic(const std::string &sub) const { return topicPrefix_ + "/" + sub; }
 };
+
+AutomationValue cjsonToValue(cJSON *v);
 
 #endif

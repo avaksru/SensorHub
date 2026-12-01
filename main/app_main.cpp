@@ -16,6 +16,7 @@
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include <ctime>
 
 static const char *TAG = "app_main";
 
@@ -55,53 +56,61 @@ extern "C" void app_main(void)
         ESP_LOGW(TAG, "data recorder init failed");
     }
 
+    static LocalAutomation automation;
+    MqttConfig mqtt_cfg;
+    config_store_load_mqtt(mqtt_cfg);
+    std::string host = mqtt_cfg.hostname;
+    if (host.empty() || host == "SensorHUB") {
+        std::string mac = mqtt_manager_effective_client_id();
+        host = "SensorHUB_" + mac.substr(std::max(0, (int)mac.size() - 6));
+    }
+    automation.init(host, mqtt_cfg.topic_prefix,
+        [](const std::string &topic, const std::string &payload, bool retain) {
+            mqtt_manager_publish(topic, payload);
+        },
+        [](const std::string &topic) {
+            mqtt_manager_subscribe(topic);
+        },
+        [](const std::string &id, const AutomationValue &value) {
+            if (value.type == AutomationValue::Bool)
+                manager.setControl(id, value.b ? 1 : 0);
+            else
+                manager.setControl(id, value.asNumber() != 0 ? 1 : 0);
+            return true;
+        },
+        [](const std::string &id) -> AutomationValue {
+            auto r = manager.latestReadings();
+            auto it = r.find(id);
+            if (it != r.end() && !it->second.empty())
+                return AutomationValue((double)it->second.begin()->second);
+            return AutomationValue();
+        }
+    );
+    mqtt_manager_set_message_callback([] (const std::string &topic, const std::string &payload) {
+        automation.onMqttMessage(topic, payload);
+    });
+    sensor_manager_set_automation(&automation);
+    http_api_set_automation(&automation);
+
     ESP_ERROR_CHECK(http_api_start(&manager));  /* регистрирует события сети до старта Wi-Fi */
 
     ESP_ERROR_CHECK(wifi_manager_init());
     if (mqtt_manager_init() != ESP_OK) ESP_LOGW(TAG, "MQTT is disabled or failed to start");
 
     sensor_manager_start_polling(&manager);
-
-    {
-        MqttConfig mqtt_cfg;
-        config_store_load_mqtt(mqtt_cfg);
-        std::string host = mqtt_cfg.hostname;
-        if (host.empty() || host == "SensorHUB") {
-            std::string mac = mqtt_manager_effective_client_id();
-            host = "SensorHUB_" + mac.substr(std::max(0, (int)mac.size() - 6));
-        }
-        static LocalAutomation automation;
-        automation.init(host, mqtt_cfg.topic_prefix,
-            [](const std::string &topic, const std::string &payload, bool retain) {
-                mqtt_manager_publish(topic, payload);
-            },
-            [](const std::string &topic) {
-                mqtt_manager_subscribe(topic);
-            },
-            [&manager](const std::string &id, const AutomationValue &value) {
-                if (value.type == AutomationValue::Bool)
-                    manager.setControl(id, value.b ? 1 : 0);
-                else
-                    manager.setControl(id, value.asNumber() != 0 ? 1 : 0);
-                return true;
-            },
-            [&manager](const std::string &id) -> AutomationValue {
-                auto r = manager.latestReadings();
-                auto it = r.find(id);
-                if (it != r.end() && !it->second.empty())
-                    return AutomationValue((double)it->second.begin()->second);
-                return AutomationValue();
-            }
-        );
-        mqtt_manager_set_message_callback([&automation](const std::string &topic, const std::string &payload) {
-            automation.onMqttMessage(topic, payload);
-        });
-        automation.onStartup();
-        sensor_manager_set_automation(&automation);
-    }
+    automation.onStartup();
 
     ESP_LOGI(TAG, "Sensor hub started");
+    std::time_t lastAutomationTick = 0;
     for (;;) {
-        vTaskDelay(pdMS_TO_TICKS(10000));
+        const std::time_t now = std::time(nullptr);
+        if (now >= 1577836800 && now != lastAutomationTick) {
+            std::tm localTime{};
+            if (localtime_r(&now, &localTime)) {
+                automation.onSecondTick(localTime.tm_hour, localTime.tm_min, localTime.tm_sec);
+                lastAutomationTick = now;
+            }
+        }
+        vTaskDelay(pdMS_TO_TICKS(100));
     }
 }

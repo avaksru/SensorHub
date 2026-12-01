@@ -58,6 +58,8 @@ struct RecorderUsage {
     size_t fs_total = 0;
     size_t fs_used = 0;
     bool space_low = false;
+    size_t pending_raw_points = 0; // raw points waiting to be flushed to FS
+    size_t write_errors = 0;       // count of failed FS writes since boot
 };
 
 /* Инициализация: загружает конфигурацию, создаёт задачу записи и таймер агрегации. */

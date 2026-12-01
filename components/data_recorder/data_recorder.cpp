@@ -34,6 +34,7 @@ static const char *RECORDER_DIR = STORAGE_LITTLEFS_MOUNT_POINT "/recorder";
 
 #define FS_PRESSURE_WARN_PCT     75
 #define FS_PRESSURE_CRITICAL_PCT 90
+#define MAX_TOTAL_PENDING_POINTS 1000
 
 #define RAW_FILE_MAGIC    0x52415721
 #define RAW_FILE_VERSION  1
@@ -67,6 +68,7 @@ static std::vector<RecorderItem> s_items;
 static SensorManager *s_manager = nullptr;
 static std::mutex s_mtx;
 static bool s_space_low = false;
+static size_t s_write_errors = 0;
 static uint32_t s_items_generation = 0;
 using RecorderKey = std::pair<std::string, std::string>;
 static std::map<RecorderKey, std::vector<RecorderRawPoint>> s_pending_raw_points;
@@ -242,10 +244,15 @@ static esp_err_t flush_pending_raw_points_locked(void) {
     for (auto it = s_pending_raw_points.begin(); it != s_pending_raw_points.end();) {
         esp_err_t err = append_raw_points(it->first.first, it->first.second, it->second);
         if (err != ESP_OK) {
-            ESP_LOGW(TAG, "failed to flush %u raw points for %s.%s: %s",
+            /* Drop the pending buffer for this key so a stuck FS write cannot
+               make pending_raw_points grow unboundedly. The points are lost,
+               but the recorder keeps working for other sensors. */
+            ESP_LOGW(TAG, "failed to flush %u raw points for %s.%s: %s; dropping pending buffer",
                      (unsigned)it->second.size(), it->first.first.c_str(),
                      it->first.second.c_str(), esp_err_to_name(err));
-            return err;
+            ++s_write_errors;
+            it = s_pending_raw_points.erase(it);
+            continue;
         }
         ESP_LOGI(TAG, "flushed %u raw points for %s.%s",
                  (unsigned)it->second.size(), it->first.first.c_str(), it->first.second.c_str());
@@ -475,16 +482,38 @@ esp_err_t data_recorder_set_item(const RecorderItem &item) {
 }
 
 esp_err_t data_recorder_remove_item(const std::string &sensor, const std::string &attr) {
+    std::string raw_path = safe_filename(sensor, attr, "raw");
+    std::string hour_path = safe_filename(sensor, attr, "hour");
+
     {
         std::lock_guard<std::mutex> lock(s_mtx);
+        esp_err_t raw_result = storage_littlefs_delete_file(raw_path.c_str());
+        if (raw_result != ESP_OK && raw_result != ESP_ERR_NOT_FOUND) {
+            ESP_LOGE(TAG, "failed to delete raw history %s: %s",
+                     raw_path.c_str(), esp_err_to_name(raw_result));
+            return raw_result;
+        }
+
+        esp_err_t hour_result = storage_littlefs_delete_file(hour_path.c_str());
+        if (hour_result != ESP_OK && hour_result != ESP_ERR_NOT_FOUND) {
+            ESP_LOGE(TAG, "failed to delete hourly history %s: %s",
+                     hour_path.c_str(), esp_err_to_name(hour_result));
+            return hour_result;
+        }
+
         s_items.erase(std::remove_if(s_items.begin(), s_items.end(),
             [&](const RecorderItem &it) { return it.sensor == sensor && it.attr == attr; }), s_items.end());
         s_pending_raw_points.erase(std::make_pair(sensor, attr));
         ++s_items_generation;
     }
-    storage_littlefs_delete_file(safe_filename(sensor, attr, "raw").c_str());
-    storage_littlefs_delete_file(safe_filename(sensor, attr, "hour").c_str());
-    return data_recorder_save_config();
+    esp_err_t save_result = data_recorder_save_config();
+    if (save_result == ESP_OK) {
+        size_t fs_total = 0, fs_used = 0;
+        if (storage_littlefs_usage(&fs_total, &fs_used) == ESP_OK)
+            ESP_LOGI(TAG, "removed history for %s.%s: LittleFS used %u/%u",
+                     sensor.c_str(), attr.c_str(), (unsigned)fs_used, (unsigned)fs_total);
+    }
+    return save_result;
 }
 
 
@@ -588,6 +617,12 @@ RecorderUsage data_recorder_usage(void) {
         u.hour_total += (size_t)(sizeof(HourFileHeader) + it.max_hour_points * sizeof(RecorderHourPoint));
     }
     u.space_low = s_space_low;
+    {
+        std::lock_guard<std::mutex> lock(s_mtx);
+        for (const auto &kv : s_pending_raw_points)
+            u.pending_raw_points += kv.second.size();
+        u.write_errors = s_write_errors;
+    }
     return u;
 }
 
@@ -688,17 +723,18 @@ esp_err_t data_recorder_run_cleanup(void) {
     data_recorder_get_config(items);
     bool critical = pct >= FS_PRESSURE_CRITICAL_PCT;
     bool warn = pct >= FS_PRESSURE_WARN_PCT;
-    s_space_low = critical;
-    if (!warn && !critical) return ESP_OK;
+    bool write_failing = s_write_errors > 0;
+    s_space_low = critical || write_failing;
+    if (!warn && !critical && !write_failing) return ESP_OK;
 
     for (auto &it : items) {
         uint32_t target_raw = it.max_raw_points;
         uint32_t target_hour = it.max_hour_points;
-        if (critical) {
+        if (critical || write_failing) {
             if (target_raw > MIN_RAW_POINTS * 2) target_raw = target_raw / 2;
             if (target_raw > MIN_RAW_POINTS) target_raw = MIN_RAW_POINTS;
         }
-        if (warn || critical) {
+        if (warn || critical || write_failing) {
             if (target_hour > MIN_HOUR_POINTS * 4) target_hour = target_hour / 2;
             if (target_hour > MIN_HOUR_POINTS) target_hour = MIN_HOUR_POINTS;
         }
@@ -721,7 +757,7 @@ esp_err_t data_recorder_run_cleanup(void) {
         ++s_items_generation;
     }
     data_recorder_save_config();
-    if (critical) ESP_LOGW(TAG, "critical space pressure: recorder history reduced");
+    if (critical || write_failing) ESP_LOGW(TAG, "space pressure/write failure: recorder history reduced");
     return ESP_OK;
 }
 
@@ -749,8 +785,13 @@ static void recorder_loop_task(void *arg) {
                 cache_generation = s_items_generation;
                 cache_initialized = true;
             }
+            size_t total_pending = 0;
+            for (const auto &kv : s_pending_raw_points)
+                total_pending += kv.second.size();
             for (const auto &it : s_items) {
                 if (!it.enabled) continue;
+                if (s_space_low) continue;
+                if (total_pending >= MAX_TOTAL_PENDING_POINTS) continue;
                 auto s_it = readings.find(it.sensor);
                 if (s_it == readings.end()) continue;
                 auto a_it = s_it->second.find(it.attr);
@@ -779,6 +820,7 @@ static void recorder_loop_task(void *arg) {
                              it.sensor.c_str(), it.attr.c_str());
                 }
                 pending.push_back(pt);
+                ++total_pending;
                 cached.point = pt;
                 cached.has_point = true;
                 ESP_LOGD(TAG, "buffered %s.%s = %.3f @ %u", it.sensor.c_str(), it.attr.c_str(), value, (unsigned)now);
