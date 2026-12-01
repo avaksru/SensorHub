@@ -39,4 +39,4 @@ SensorHub — компактный прибор, который следит з�
 
 ## Вики
 
-Подробная документация доступна в вики проекта: [Вики SensorHub](https://github.com/avaksru/SensorHub/wiki)
+Подробная документация доступна в вики проекта: [Вики SensorHub](https://github.com/avaksru/SensorHub/wiki/RU-Home)
