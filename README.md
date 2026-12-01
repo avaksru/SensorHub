@@ -36,3 +36,7 @@ From then on, the device is accessed at a fixed address; the page will display i
 ## Hardware
 
 The device is built on an ESP32 board. The complete source code is available in this repository.
+
+## Wiki
+
+Detailed documentation is available in the project wiki: [SensorHub Wiki](https://github.com/avaksru/SensorHub/wiki)
