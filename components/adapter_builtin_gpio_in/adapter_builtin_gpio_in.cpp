@@ -12,9 +12,18 @@ static int to_logical(int raw, int active, bool invert) {
 }
 
 bool BuiltinGpioInAdapter::init(const SensorConfig &cfg) {
+    /* Идемпотентность: чистим старое состояние перед повторной инициализацией */
+    if (cfg_.gpio >= 0) {
+        gpio_reset_pin((gpio_num_t)cfg_.gpio);
+    }
+    online_ = false;
+    initialized_ = false;
+
     cfg_ = cfg;
     if (cfg_.gpio < 0) {
         ESP_LOGW(TAG, "%s: не задан пин GPIO", cfg_.id.c_str());
+        online_ = false;
+        initialized_ = false;
         return false;
     }
     gpio_config_t io_conf = {};
@@ -28,6 +37,8 @@ bool BuiltinGpioInAdapter::init(const SensorConfig &cfg) {
     }
     if (gpio_config(&io_conf) != ESP_OK) {
         ESP_LOGW(TAG, "%s: GPIO %d не пригоден для входа", cfg_.id.c_str(), cfg_.gpio);
+        online_ = false;
+        initialized_ = false;
         return false;
     }
     last_raw_ = -1;
@@ -36,6 +47,7 @@ bool BuiltinGpioInAdapter::init(const SensorConfig &cfg) {
              cfg_.in_mode == 1 ? "pull-up" : (cfg_.in_mode == 2 ? "pull-down" : "без подтяжки"),
              cfg_.in_level, cfg_.deb_ms > 0 ? cfg_.deb_ms : 0);
     online_ = true;
+    initialized_ = true;
     return true;
 }
 

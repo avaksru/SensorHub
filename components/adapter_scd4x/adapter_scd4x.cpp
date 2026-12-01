@@ -77,8 +77,21 @@ static esp_err_t scd4x_read_words(i2c_bus_device_handle_t dev, size_t n, uint16_
     return ESP_OK;
 }
 
+void Scd4xAdapter::cleanupDevice()
+{
+    if (dev_) {
+        i2c_bus_device_delete(&dev_);
+        dev_ = nullptr;
+    }
+    online_ = false;
+    initialized_ = false;
+}
+
 bool Scd4xAdapter::init(const SensorConfig &cfg)
 {
+    /* Идемпотентность: чистим старое состояние перед повторной инициализацией */
+    cleanupDevice();
+
     cfg_ = cfg;
     const BusDescriptor *bus = bus_i2c_ensure(cfg);
     if (!bus) return false;
@@ -97,7 +110,7 @@ bool Scd4xAdapter::init(const SensorConfig &cfg)
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "%s: SCD4x не отвечает (адрес 0x%02X): %s",
                  cfg_.id.c_str(), cfg.i2c_addr, esp_err_to_name(err));
-        i2c_bus_device_delete(&dev_);
+        cleanupDevice();
         return false;
     }
     ESP_LOGI(TAG, "%s: SCD40/41 найден, SN %04X%04X%04X",
@@ -106,12 +119,13 @@ bool Scd4xAdapter::init(const SensorConfig &cfg)
     /* Старт периодического измерения; первый готовый образец — через ~5 с */
     if (scd4x_write_cmd(dev_, SCD4X_CMD_START_PERIODIC) != ESP_OK) {
         ESP_LOGW(TAG, "%s: не удалось стартовать измерение", cfg_.id.c_str());
-        i2c_bus_device_delete(&dev_);
+        cleanupDevice();
         return false;
     }
     scd4x_delay_ms(1);
     last_retry_ = (uint32_t)xTaskGetTickCount();
     online_ = true;
+    initialized_ = true;
     return true;
 }
 

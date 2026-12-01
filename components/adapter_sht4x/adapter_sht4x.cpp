@@ -166,8 +166,21 @@ static void sht4x_diag(const BusDescriptor *bus, const SensorConfig &cfg)
     }
 }
 
+void Sht4xAdapter::cleanupDevice()
+{
+    if (dev_) {
+        i2c_bus_device_delete(&dev_);
+        dev_ = nullptr;
+    }
+    online_ = false;
+    initialized_ = false;
+}
+
 bool Sht4xAdapter::init(const SensorConfig &cfg)
 {
+    /* Идемпотентность: чистим старое состояние перед повторной инициализацией */
+    cleanupDevice();
+
     cfg_ = cfg;
     const BusDescriptor *bus = bus_i2c_ensure(cfg);
     if (!bus) return false;
@@ -184,7 +197,7 @@ bool Sht4xAdapter::init(const SensorConfig &cfg)
         ESP_LOGW(TAG, "%s: SHT4x не отвечает (адрес 0x%02X): %s — запускаю диагностику",
                  cfg_.id.c_str(), cfg.i2c_addr, esp_err_to_name(err));
         sht4x_diag(bus, cfg);
-        i2c_bus_device_delete(&dev_);
+        cleanupDevice();
         return false;
     }
     ESP_LOGI(TAG, "%s: SHT40/41/43 найден, SN %04X%04X", cfg_.id.c_str(), ser[0], ser[1]);
@@ -194,6 +207,7 @@ bool Sht4xAdapter::init(const SensorConfig &cfg)
     sht4x_delay_ms(2);
     last_retry_ = (uint32_t)xTaskGetTickCount();
     online_ = true;
+    initialized_ = true;
     return true;
 }
 

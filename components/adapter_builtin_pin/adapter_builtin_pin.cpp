@@ -10,9 +10,18 @@ static void pin_apply(int gpio, int state, bool invert) {
 }
 
 bool BuiltinPinAdapter::init(const SensorConfig &cfg) {
+    /* Идемпотентность: чистим старое состояние перед повторной инициализацией */
+    if (cfg_.gpio >= 0) {
+        gpio_reset_pin((gpio_num_t)cfg_.gpio);
+    }
+    online_ = false;
+    initialized_ = false;
+
     cfg_ = cfg;
     if (cfg_.gpio < 0) {
         ESP_LOGW(TAG, "%s: не задан пин GPIO", cfg_.id.c_str());
+        online_ = false;
+        initialized_ = false;
         return false;
     }
     gpio_config_t io_conf = {};
@@ -23,12 +32,15 @@ bool BuiltinPinAdapter::init(const SensorConfig &cfg) {
     io_conf.intr_type = GPIO_INTR_DISABLE;
     if (gpio_config(&io_conf) != ESP_OK) {
         ESP_LOGW(TAG, "%s: GPIO %d не пригоден для выхода", cfg_.id.c_str(), cfg_.gpio);
+        online_ = false;
+        initialized_ = false;
         return false;
     }
     state_ = 0;                                    /* элемент выключен после старта/перезагрузки конфига */
     pin_apply(cfg_.gpio, state_, cfg_.invert);
     ESP_LOGI(TAG, "%s: выход GPIO %d, %s", cfg_.id.c_str(), cfg_.gpio, cfg_.invert ? "инверсия" : "прямая логика");
     online_ = true;
+    initialized_ = true;
     return true;
 }
 

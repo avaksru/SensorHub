@@ -278,7 +278,7 @@ body.net-off #tiles{opacity:.55}
   <section id="p-recorder" class="panel">
     <article class="card">
       <h2><span>История графиков</span><span class="hs"><span id="rusage" class="mu"></span></span></h2>
-      <div class="me">Запись параметров в файловую систему устройства (LittleFS), которая не стирается при обновлении прошивки по воздуху. Точные данные хранятся ~2 суток, усреднённые по часам — до 1 года. Новые точные точки записываются на устройство раз в минуту; при внезапном отключении питания могут потеряться данные последней минуты. При нехватке места история сокращается автоматически.</div>
+      <div class="me">Запись параметров в файловую систему устройства (LittleFS), которая не стирается при обновлении прошивки по воздуху. Точные данные хранятся ~1 сутки, усреднённые по часам — до 30 дней. Новые точные точки записываются на устройство раз в минуту; при внезапном отключении питания могут потеряться данные последней минуты. При нехватке места история сокращается автоматически.</div>
       <div id="rlist" class="lst"></div>
     </article>
   </section>
@@ -537,10 +537,10 @@ body.net-off #tiles{opacity:.55}
   <div class="f" id="rform">
     <label class="w">Датчик<input id="rsens" readonly></label>
     <label class="w">Параметр<input id="rattr" readonly></label>
-    <label>Интервал записи, с<input id="rdeb" type="number" min="1" step="10" value="60" autofocus></label>
+    <label>Интервал записи, с<input id="rdeb" type="number" min="1" step="10" value="60" autofocus oninput="recalcRraw()"></label>
     <label>Порог изменения<input id="rthr" type="number" min="0" step="0.1" value="0"></label>
-    <label>Точные точки<input id="rraw" type="number" min="240" step="100" value="3000"></label>
-    <label>Часовые точки<input id="rhour" type="number" min="168" step="100" value="8760"></label>
+    <label>Точные точки<input id="rraw" type="number" min="240" step="100" value="1440"></label>
+    <label>Часовые точки<input id="rhour" type="number" min="168" step="100" value="720"></label>
     <label class="sw"><span>Записывать</span><input type="checkbox" id="ren" checked><i class="tk"></i></label>
   </div>
   <div class="act">
@@ -2211,8 +2211,8 @@ async function openChart(s,a){
   $('rsens').value=s;$('rattr').value=a;
   $('rdeb').value=it?it.debounce:60;
   $('rthr').value=it?it.threshold:0;
-  $('rraw').value=it?it.max_raw_points:3000;
-  $('rhour').value=it?it.max_hour_points:8760;
+  $('rraw').value=it?it.max_raw_points:1440;
+  $('rhour').value=it?it.max_hour_points:720;
   $('ren').checked=!it||it.enabled!==false;
   $('rdel').style.display=it?'':'none';
   $('rht').textContent='График: '+s+' · '+a;
@@ -2236,8 +2236,8 @@ for(const b of $('rperiod').querySelectorAll('button'))b.onclick=()=>{for(const 
 $('rsav').onclick=async()=>{
   const deb=Math.max(1,Math.floor(Number($('rdeb').value))||1);
   const thr=Math.max(0,Number($('rthr').value)||0);
-  const rpoints=Math.max(240,Math.floor(Number($('rraw').value))||3000);
-  const hpoints=Math.max(168,Math.floor(Number($('rhour').value))||8760);
+  const rpoints=Math.max(240,Math.floor(Number($('rraw').value))||1440);
+  const hpoints=Math.max(168,Math.floor(Number($('rhour').value))||720);
   const body={sensor:$('rsens').value,attr:$('rattr').value,debounce:deb,threshold:thr,max_raw_points:rpoints,max_hour_points:hpoints,enabled:$('ren').checked};
   const r=await POST('/api/recorder/config',body);
   if(r){$('redit').close();toast('✔ Подписка сохранена');recorderLoad();drawChart();}else toast('⚠ Ошибка сохранения');
@@ -2430,5 +2430,12 @@ function loadLP(k){
 <div class="footer">
   <span>Interface: Sensor Hub | <a href="https://github.com/avaksru/SensorHub/wiki/RU-Home" target="_blank" rel="noopener">Wiki</a> | <a href="https://github.com/avaksru/SensorHub" target="_blank" rel="noopener">GitHub</a></span>
 </div>
+<script>
+function recalcRraw(){
+  const deb=Math.max(1,Math.floor(Number($('rdeb').value))||1);
+  const raw=Math.max(240,Math.floor(24*3600/deb));
+  $('rraw').value=raw;
+}
+</script>
 </body>
 </html>

@@ -11,9 +11,12 @@ static const char *TAG = "adapter_virtual";
 /* ------------------------------------------------------------------ */
 
 bool VirtualInputAdapter::init(const SensorConfig &cfg) {
+    online_ = false;
+    initialized_ = false;
     cfg_ = cfg;
     ESP_LOGI(TAG, "%s: виртуальное поле ввода", cfg_.id.c_str());
     online_ = true;
+    initialized_ = true;
     return true;
 }
 
@@ -38,6 +41,8 @@ bool VirtualInputAdapter::readData(SensorDataMap &outData) {
 /* ------------------------------------------------------------------ */
 
 bool VirtualSwitchAdapter::init(const SensorConfig &cfg) {
+    online_ = false;
+    initialized_ = false;
     cfg_ = cfg;
     /* Состояние сохранено в NVS (persist=true) — переживает перезагрузку;
        без persist элемент после загрузки выключен */
@@ -46,6 +51,7 @@ bool VirtualSwitchAdapter::init(const SensorConfig &cfg) {
     ESP_LOGI(TAG, "%s: виртуальный переключатель, состояние %d%s", cfg_.id.c_str(), state_,
              cfg_.persist ? ", сохраняется" : ", без сохранения");
     online_ = true;
+    initialized_ = true;
     return true;
 }
 

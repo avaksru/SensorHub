@@ -4,13 +4,24 @@
 static const char *TAG = "adapter_adc";
 
 bool BuiltinAdcAdapter::init(const SensorConfig &cfg) {
+    /* Идемпотентность: чистим старое состояние перед повторной инициализацией */
+    if (adc_) {
+        adc_shared_release(adc_);
+        adc_ = nullptr;
+    }
+    online_ = false;
+    initialized_ = false;
+
     cfg_ = cfg;
     adc_ = adc_shared_ensure(cfg_);
     if (!adc_) {
         ESP_LOGW(TAG, "%s: GPIO %d не пригоден для АЦП", cfg_.id.c_str(), cfg_.gpio);
+        online_ = false;
+        initialized_ = false;
         return false;
     }
     online_ = true;
+    initialized_ = true;
     return true;
 }
 

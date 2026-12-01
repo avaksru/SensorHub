@@ -23,8 +23,8 @@ static const char *TAG = "data_recorder";
 static const char *CONFIG_PATH = STORAGE_LITTLEFS_MOUNT_POINT "/recorder.json";
 static const char *RECORDER_DIR = STORAGE_LITTLEFS_MOUNT_POINT "/recorder";
 
-#define DEFAULT_MAX_RAW_POINTS   3000
-#define DEFAULT_MAX_HOUR_POINTS  8760
+#define DEFAULT_MAX_RAW_POINTS   1440
+#define DEFAULT_MAX_HOUR_POINTS  720
 #define MIN_RAW_POINTS           240
 #define MIN_HOUR_POINTS          168
 #define RECORDER_LOOP_MS         1000

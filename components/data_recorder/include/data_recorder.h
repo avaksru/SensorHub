@@ -14,8 +14,8 @@
    который не переписывается при OTA-обновлении.
 
    Для каждого параметра (sensorId + attr) создаётся два ring-buffer файла:
-     - *_raw.bin   — точные точки, по умолчанию 3000 точек (~2 суток при debounce)
-     - *_hour.bin  — часовые агрегаты avg/min/max, по умолчанию 8760 точек (~1 год)
+     - *_raw.bin   — точные точки, по умолчанию 1440 точек (~1 сутки при debounce)
+     - *_hour.bin  — часовые агрегаты avg/min/max, по умолчанию 720 точек (~30 дней)
 
    Запись в raw: периодический таймер проверяет debounce и threshold.
    Часовая агрегация: раз в час по сырым точкам прошедшего часа.
@@ -29,8 +29,8 @@ struct RecorderItem {
     std::string attr;
     uint32_t debounce = 60;          // минимум секунд между точками
     float threshold = 0.0f;          // записывать, если изменение >= threshold
-    uint32_t max_raw_points = 3000;  // ~2 суток
-    uint32_t max_hour_points = 8760; // ~1 год
+    uint32_t max_raw_points = 1440;  // ~1 сутки
+    uint32_t max_hour_points = 720;   // ~30 дней
     bool enabled = true;
     size_t raw_file_size = 0;
     size_t hour_file_size = 0;

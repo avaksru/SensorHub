@@ -2,6 +2,13 @@
 #include "esp_log.h"
 
 bool EspIotBme280Adapter::init(const SensorConfig &cfg) {
+    /* Идемпотентность: чистим старое состояние перед повторной инициализацией */
+    if (dev_) {
+        bme280_delete(&dev_);
+    }
+    online_ = false;
+    initialized_ = false;
+
     cfg_ = cfg;
     const BusDescriptor *bus = bus_i2c_ensure(cfg);
     if (!bus) return false;
@@ -9,10 +16,13 @@ bool EspIotBme280Adapter::init(const SensorConfig &cfg) {
     if (!dev_) return false;
     if (bme280_default_init(dev_) != ESP_OK) {
         ESP_LOGW("bme280", "init failed");
+        bme280_delete(&dev_);
         online_ = false;
+        initialized_ = false;
         return false;
     }
     online_ = true;
+    initialized_ = true;
     return true;
 }
 

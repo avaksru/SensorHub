@@ -22,12 +22,14 @@ public:
     std::string id() const override { return cfg_.id; }
     uint32_t intervalMs() const override { return cfg_.poll_interval_ms; }
     bool isOnline() const override { return online_; }
+    bool isInitialized() const override { return initialized_; }
 private:
     SensorConfig cfg_;
 #if SOC_TEMP_SENSOR_SUPPORTED
     temperature_sensor_handle_t dev_ = nullptr;
 #endif
     bool online_ = false;
+    bool initialized_ = false;
 };
 
 #endif

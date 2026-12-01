@@ -29,6 +29,13 @@ public:
        Возвращает false, если элемент не найден или не управляемый. */
     bool setControl(const std::string &id, int value);
 
+    /* Переинициализировать один датчик по id без пересоздания всех шин
+       (в отличие от reload()). Полезно, если датчик «ожил» на шине
+       (исправлено питание/проводка), но не был добавлен в список из-за
+       неудачного init() при старте. Возвращает false, если id не найден
+       или init() не прошёл. */
+    bool reinitOne(const std::string &id);
+
     /* ISensorDataSource */
     std::map<std::string, SensorDataMap> latestReadings() const override;
     std::vector<SensorConfig> configs() const override;

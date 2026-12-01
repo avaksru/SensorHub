@@ -184,6 +184,29 @@ bool SensorManager::setControl(const std::string &id, int value) {
     return false;
 }
 
+bool SensorManager::reinitOne(const std::string &id) {
+    std::lock_guard<std::mutex> lock(mtx_);
+    for (auto &s : sensors_) {
+        if (s->id() != id) continue;
+        /* Находим оригинальную конфигурацию для этого id */
+        const SensorConfig *scfg = nullptr;
+        for (const auto &sc : cfg_.sensors) {
+            if (sc.id == id) { scfg = &sc; break; }
+        }
+        if (!scfg) return false;
+
+        if (!s->init(*scfg)) {
+            ESP_LOGW(TAG, "reinitOne: failed to init sensor %s", id.c_str());
+            return false;
+        }
+        ESP_LOGI(TAG, "reinitOne: sensor %s reinitialized", id.c_str());
+        /* Сбрасываем расписание, чтобы датик опросился как можно скорее */
+        last_poll_ms_.erase(id);
+        return true;
+    }
+    return false;
+}
+
 std::map<std::string, SensorDataMap> SensorManager::latestReadings() const {
     std::lock_guard<std::mutex> lock(mtx_);
     return latest_;

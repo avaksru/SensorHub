@@ -2,12 +2,24 @@
 #include "esp_log.h"
 
 bool EspIotSht3xAdapter::init(const SensorConfig &cfg) {
+    /* Идемпотентность: чистим старое состояние перед повторной инициализацией */
+    if (dev_) {
+        sht3x_delete(&dev_);
+    }
+    online_ = false;
+    initialized_ = false;
+
     cfg_ = cfg;
     const BusDescriptor *bus = bus_i2c_ensure(cfg);
     if (!bus) return false;
     dev_ = sht3x_create(bus->handle, cfg.i2c_addr);
-    if (!dev_) return false;
+    if (!dev_) {
+        online_ = false;
+        initialized_ = false;
+        return false;
+    }
     online_ = true;
+    initialized_ = true;
     return true;
 }
 

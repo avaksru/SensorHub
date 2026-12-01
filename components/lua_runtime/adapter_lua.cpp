@@ -6,13 +6,16 @@
 static const char *TAG = "adapter_lua";
 
 bool LuaSensorAdapter::init(const SensorConfig &cfg) {
+    initialized_ = false;
     cfg_ = cfg;
     std::string file = cfg_.script.empty() ? (cfg_.id + ".lua") : cfg_.script;
     esp_err_t err = lua_runtime_register_script(cfg_.id, file, cfg_.poll_interval_ms);
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "%s: не удалось зарегистрировать скрипт %s", cfg_.id.c_str(), file.c_str());
+        initialized_ = false;
         return false;
     }
+    initialized_ = true;
     return true;
 }
 

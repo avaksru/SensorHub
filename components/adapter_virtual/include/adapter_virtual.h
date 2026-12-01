@@ -22,9 +22,11 @@ public:
     std::string id() const override { return cfg_.id; }
     uint32_t intervalMs() const override { return cfg_.poll_interval_ms; }
     bool isOnline() const override { return online_; }
+    bool isInitialized() const override { return initialized_; }
 private:
     SensorConfig cfg_;
     bool online_ = false;
+    bool initialized_ = false;
 };
 
 class VirtualSwitchAdapter : public GenericSensor {
@@ -36,10 +38,12 @@ public:
     std::string id() const override { return cfg_.id; }
     uint32_t intervalMs() const override { return cfg_.poll_interval_ms; }
     bool isOnline() const override { return online_; }
+    bool isInitialized() const override { return initialized_; }
 private:
     SensorConfig cfg_;
     int state_ = 0;        /* логическое состояние: 0 = выкл, 1 = вкл */
     bool online_ = false;
+    bool initialized_ = false;
 };
 
 #endif

@@ -18,11 +18,13 @@ public:
     std::string id() const override { return cfg_.id; }
     uint32_t intervalMs() const override { return cfg_.poll_interval_ms; }
     bool isOnline() const override { return online_; }
+    bool isInitialized() const override { return initialized_; }
 private:
     SensorConfig cfg_;
     ntc_device_handle_t dev_ = nullptr;
     const AdcDescriptor *adc_ = nullptr;
     bool online_ = false;
+    bool initialized_ = false;
 };
 
 #endif

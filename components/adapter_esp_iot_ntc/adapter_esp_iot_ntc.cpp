@@ -4,9 +4,19 @@
 static const char *TAG = "adapter_ntc";
 
 bool EspIotNtcAdapter::init(const SensorConfig &cfg) {
+    /* Идемпотентность: чистим старое состояние перед повторной инициализацией */
+    if (dev_) { ntc_dev_delete(dev_); dev_ = nullptr; }
+    if (adc_) { adc_shared_release(adc_); adc_ = nullptr; }
+    online_ = false;
+    initialized_ = false;
+
     cfg_ = cfg;
     adc_ = adc_shared_ensure(cfg_);
-    if (!adc_) return false;
+    if (!adc_) {
+        online_ = false;
+        initialized_ = false;
+        return false;
+    }
     ntc_config_t conf = {};
     conf.circuit_mode = (cfg_.ntc_mode == 1) ? CIRCUIT_MODE_NTC_VCC : CIRCUIT_MODE_NTC_GND;
     conf.unit = adc_->unit;
@@ -20,9 +30,12 @@ bool EspIotNtcAdapter::init(const SensorConfig &cfg) {
     if (ntc_dev_create(&conf, &dev_, &adc_handle) != ESP_OK) {
         ESP_LOGW(TAG, "%s: не удалось создать NTC (GPIO %d)", cfg_.id.c_str(), cfg_.gpio);
         dev_ = nullptr;
+        online_ = false;
+        initialized_ = false;
         return false;
     }
     online_ = true;
+    initialized_ = true;
     return true;
 }
 

@@ -24,13 +24,25 @@ static bool parse_rom_address(const std::string &s_in, uint64_t &out) {
 }
 
 bool Ds18b20Adapter::init(const SensorConfig &cfg) {
+    /* Идемпотентность: чистим старое состояние перед повторной инициализацией */
+    if (dev_) { ds18b20_del_device(dev_); dev_ = nullptr; }
+    if (ow_) { onewire_shared_release(ow_); ow_ = nullptr; }
+    online_ = false;
+    initialized_ = false;
+
     cfg_ = cfg;
     if (cfg_.gpio < 0) {
         ESP_LOGW(TAG, "%s: не задан пин 1-Wire", cfg_.id.c_str());
+        online_ = false;
+        initialized_ = false;
         return false;
     }
     ow_ = onewire_shared_ensure(cfg_);
-    if (!ow_) return false;
+    if (!ow_) {
+        online_ = false;
+        initialized_ = false;
+        return false;
+    }
 
     /* критерий выбора датчика: ROM-адрес, а без него — индекс */
     bool by_addr = false;
@@ -40,6 +52,8 @@ bool Ds18b20Adapter::init(const SensorConfig &cfg) {
             ESP_LOGW(TAG, "%s: некорректный ROM-адрес '%s'", cfg_.id.c_str(), cfg_.ds_addr.c_str());
             onewire_shared_release(ow_);
             ow_ = nullptr;
+            online_ = false;
+            initialized_ = false;
             return false;
         }
         by_addr = true;
@@ -51,6 +65,8 @@ bool Ds18b20Adapter::init(const SensorConfig &cfg) {
         ESP_LOGW(TAG, "%s: не удалось создать итератор устройств", cfg_.id.c_str());
         onewire_shared_release(ow_);
         ow_ = nullptr;
+        online_ = false;
+        initialized_ = false;
         return false;
     }
 
@@ -89,9 +105,12 @@ bool Ds18b20Adapter::init(const SensorConfig &cfg) {
                      cfg_.id.c_str(), idx, cfg_.gpio, found);
         onewire_shared_release(ow_);
         ow_ = nullptr;
+        online_ = false;
+        initialized_ = false;
         return false;
     }
     online_ = true;
+    initialized_ = true;
     return true;
 }
 

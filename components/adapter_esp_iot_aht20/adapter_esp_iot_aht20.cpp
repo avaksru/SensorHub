@@ -2,12 +2,25 @@
 #include "esp_log.h"
 
 bool EspIotAht20Adapter::init(const SensorConfig &cfg) {
+    /* Идемпотентность: чистим старое состояние перед повторной инициализацией */
+    if (dev_) {
+        aht20_del_sensor(dev_);
+    }
+    online_ = false;
+    initialized_ = false;
+
     cfg_ = cfg;
     const BusDescriptor *bus = bus_i2c_ensure(cfg);
     if (!bus) return false;
     aht20_i2c_config_t conf = { .bus_inst = bus->handle, .i2c_addr = cfg.i2c_addr };
-    if (aht20_new_sensor(&conf, &dev_) != ESP_OK) return false;
+    if (aht20_new_sensor(&conf, &dev_) != ESP_OK) {
+        dev_ = nullptr;
+        online_ = false;
+        initialized_ = false;
+        return false;
+    }
     online_ = true;
+    initialized_ = true;
     return true;
 }
 

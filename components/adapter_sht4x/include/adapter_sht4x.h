@@ -19,11 +19,14 @@ public:
     std::string id() const override { return cfg_.id; }
     uint32_t intervalMs() const override { return cfg_.poll_interval_ms; }
     bool isOnline() const override { return online_; }
+    bool isInitialized() const override { return initialized_; }
 private:
     bool try_recover();            /* переподключение после пропажи датчика */
+    void cleanupDevice();          /* удалить старый I2C device handle, если есть */
     SensorConfig cfg_;
     i2c_bus_device_handle_t dev_ = nullptr;
     bool online_ = false;
+    bool initialized_ = false;     /* true после успешного init() */
     uint32_t last_retry_ = 0;      /* тики FreeRTOS последней попытки восстановления */
 };
 
