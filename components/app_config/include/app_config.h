@@ -60,6 +60,7 @@ struct WifiConfig {
     std::string ssid;
     std::string password;
     std::string hostname = "SensorHUB";
+    std::string bssid;              // MAC точки доступа (BSSID), пусто = любая
     bool ap_fallback = true;
 };
 

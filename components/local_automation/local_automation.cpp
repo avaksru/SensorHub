@@ -910,6 +910,16 @@ bool LocalAutomation::evalCondition(const AutomationCondition &cond) const {
     return false;
 }
 
+static bool parseClockMinutes(const std::string &value, int &minutes) {
+    int hour = 0, minute = 0;
+    char extra = 0;
+    if (sscanf(value.c_str(), "%d:%d%c", &hour, &minute, &extra) != 2 ||
+        hour < 0 || hour > 23 || minute < 0 || minute > 59)
+        return false;
+    minutes = hour * 60 + minute;
+    return true;
+}
+
 bool LocalAutomation::evalConditions(const std::vector<std::shared_ptr<AutomationCondition>> &list,
                                       AutomationCondition::Type type) const {
     if (list.empty()) return true;
@@ -923,23 +933,51 @@ bool LocalAutomation::evalConditions(const std::vector<std::shared_ptr<Automatio
         if (!c->active) continue;
         bool ok = false;
         if (c->type == AutomationCondition::Date) {
-            char buf[16];
-            snprintf(buf, sizeof(buf), "%02d.%02d", tmv.tm_mday, tmv.tm_mon + 1);
-            const std::string expected = c->statement.value.asString();
-            char *end = nullptr;
-            long day = std::strtol(expected.c_str(), &end, 10);
-            if (!expected.empty() && expected.find('.') == std::string::npos &&
-                end && *end == '\0' && day >= 1 && day <= 31) {
-                AutomationStatement statement = c->statement;
-                statement.value = AutomationValue(static_cast<int>(day));
-                ok = evalStatement(AutomationValue(tmv.tm_mday), statement);
+            if (c->statement.kind == AutomationStatement::Between ||
+                c->statement.kind == AutomationStatement::Outside) {
+                int first = 0, last = 0;
+                const std::string bounds = c->statement.value.asString();
+                if (sscanf(bounds.c_str(), "%d,%d", &first, &last) == 2 &&
+                    first >= 1 && first <= 31 && last >= 1 && last <= 31) {
+                    const int lower = std::min(first, last), upper = std::max(first, last);
+                    const bool inRange = tmv.tm_mday >= lower && tmv.tm_mday <= upper;
+                    ok = c->statement.kind == AutomationStatement::Between ? inRange : !inRange;
+                }
             } else {
-                ok = evalStatement(AutomationValue(buf), c->statement);
+                char buf[16];
+                snprintf(buf, sizeof(buf), "%02d.%02d", tmv.tm_mday, tmv.tm_mon + 1);
+                const std::string expected = c->statement.value.asString();
+                char *end = nullptr;
+                long day = std::strtol(expected.c_str(), &end, 10);
+                if (!expected.empty() && expected.find('.') == std::string::npos &&
+                    end && *end == '\0' && day >= 1 && day <= 31) {
+                    AutomationStatement statement = c->statement;
+                    statement.value = AutomationValue(static_cast<int>(day));
+                    ok = evalStatement(AutomationValue(tmv.tm_mday), statement);
+                } else {
+                    ok = evalStatement(AutomationValue(buf), c->statement);
+                }
             }
         } else if (c->type == AutomationCondition::Time) {
-            char buf[8];
-            snprintf(buf, sizeof(buf), "%02d:%02d", tmv.tm_hour, tmv.tm_min);
-            ok = evalStatement(AutomationValue(buf), c->statement);
+            if (c->statement.kind == AutomationStatement::Between ||
+                c->statement.kind == AutomationStatement::Outside) {
+                const std::string bounds = c->statement.value.asString();
+                const size_t comma = bounds.find(',');
+                int firstMinutes = 0, lastMinutes = 0;
+                if (comma != std::string::npos &&
+                    parseClockMinutes(bounds.substr(0, comma), firstMinutes) &&
+                    parseClockMinutes(bounds.substr(comma + 1), lastMinutes)) {
+                    const int lower = std::min(firstMinutes, lastMinutes);
+                    const int upper = std::max(firstMinutes, lastMinutes);
+                    const int nowMinutes = tmv.tm_hour * 60 + tmv.tm_min;
+                    const bool inRange = nowMinutes >= lower && nowMinutes <= upper;
+                    ok = c->statement.kind == AutomationStatement::Between ? inRange : !inRange;
+                }
+            } else {
+                char buf[8];
+                snprintf(buf, sizeof(buf), "%02d:%02d", tmv.tm_hour, tmv.tm_min);
+                ok = evalStatement(AutomationValue(buf), c->statement);
+            }
         } else if (c->type == AutomationCondition::Week) {
             ok = std::find(c->days.begin(), c->days.end(), tmv.tm_wday ? tmv.tm_wday : 7) != c->days.end();
         } else {

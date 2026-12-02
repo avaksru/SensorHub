@@ -100,11 +100,14 @@ bool SensorManager::reload(const SensorSystemConfig &cfg) {
     for (const auto &sc : cfg.sensors) {
         auto sensor = createSensor(sc);
         if (!sensor) continue;
-        if (!sensor->init(sc)) {
-            ESP_LOGW(TAG, "failed to init sensor %s", sc.id.c_str());
-            continue;
-        }
+        /* Добавляем датчик в список в любом случае, даже если init() не прошёл.
+           poll() будет повторять инициализацию по расписанию — это позволяет
+           "подхватить" датчики вроде SCD4x, которые сразу после прошивки
+           не отвечают, но оживают через несколько секунд. */
         sensors_.push_back(std::move(sensor));
+        if (!sensors_.back()->init(sc)) {
+            ESP_LOGW(TAG, "failed to init sensor %s, will retry on poll", sc.id.c_str());
+        }
     }
     return true;
 }
@@ -128,6 +131,26 @@ bool SensorManager::poll(std::map<std::string, SensorDataMap> &out, bool only_du
             const int64_t elapsed = first ? 0 : (now_ms - lp->second);
             if (only_due && !first && elapsed < (int64_t)interval)
                 continue;               /* период не истёк — берём предыдущее значение из кэша */
+
+            /* Датчик никогда не инициализировался — пробуем снова по расписанию.
+               Это позволяет "оживить" SCD4x после программной перезагрузки,
+               когда датчик не отвечает первые несколько секунд. */
+            if (!s->isInitialized()) {
+                const SensorConfig *scfg = nullptr;
+                for (const auto &sc : cfg_.sensors) {
+                    if (sc.id == s->id()) { scfg = &sc; break; }
+                }
+                if (!scfg) continue;
+
+                if (!s->init(*scfg)) {
+                    /* Сдвигаем расписание: повторная попытка через interval,
+                       чтобы не спамить шину и лог на каждом такте. */
+                    last_poll_ms_[s->id()] = now_ms;
+                    continue;
+                }
+                ESP_LOGI(TAG, "sensor %s initialized on retry", s->id().c_str());
+                last_poll_ms_.erase(s->id());   /* сразу попробуем опросить */
+            }
 
             SensorDataMap data;
             /* Сбой чтения не двигает расписание: кэш не трогаем, повтор — на

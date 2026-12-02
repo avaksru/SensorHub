@@ -9,6 +9,7 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include <cstdio>
 #include <cstring>
 
 static const char *TAG = "wifi_manager";
@@ -40,6 +41,40 @@ static esp_timer_handle_t s_ap_stop_timer = nullptr;  // отсрочка зак
 
 static void ap_fallback_start(void);
 static void ap_stop_timer_cb(void *arg);
+
+/* Парсинг MAC адреса точки доступа: aa:bb:cc:dd:ee:ff, aa-bb-cc-dd-ee-ff
+   или aabbccddeeff. При пустой строке возвращает false (BSSID не задан). */
+static bool parse_bssid(const std::string &s, uint8_t out[6]) {
+    if (s.empty()) return false;
+    int bytes = 0;
+    unsigned int v[6] = {0};
+    if (s.length() == 17 && (s[2] == ':' || s[2] == '-')) {
+        if (sscanf(s.c_str(), "%02x:%02x:%02x:%02x:%02x:%02x",
+                   &v[0], &v[1], &v[2], &v[3], &v[4], &v[5]) == 6) bytes = 6;
+        else if (sscanf(s.c_str(), "%02x-%02x-%02x-%02x-%02x-%02x",
+                        &v[0], &v[1], &v[2], &v[3], &v[4], &v[5]) == 6) bytes = 6;
+    } else if (s.length() == 12) {
+        if (sscanf(s.c_str(), "%2x%2x%2x%2x%2x%2x",
+                   &v[0], &v[1], &v[2], &v[3], &v[4], &v[5]) == 6) bytes = 6;
+    }
+    if (bytes != 6) return false;
+    for (int i = 0; i < 6; i++) out[i] = (uint8_t)v[i];
+    return true;
+}
+
+static bool apply_sta_bssid(wifi_config_t &sta, const std::string &bssid) {
+    uint8_t mac[6] = {0};
+    if (bssid.empty()) {
+        memset(sta.sta.bssid, 0, 6);
+        sta.sta.bssid_set = 0;
+        return true;
+    }
+    if (!parse_bssid(bssid, mac)) return false;
+    memcpy(sta.sta.bssid, mac, 6);
+    sta.sta.bssid_set = 1;
+    ESP_LOGI(TAG, "BSSID задан: %s", bssid.c_str());
+    return true;
+}
 
 static void ap_grace_cancel(const char *why) {
     /* Отмена отсроченного закрытия AP (STA снова потребовался fallback и т.п.) */
@@ -256,6 +291,7 @@ if (!s_cfg.hostname.empty() && s_sta_netif) esp_netif_set_hostname(s_sta_netif, 
         wifi_config_t sta = {};
         strncpy((char *)sta.sta.ssid, s_cfg.ssid.c_str(), sizeof(sta.sta.ssid)-1);
         strncpy((char *)sta.sta.password, s_cfg.password.c_str(), sizeof(sta.sta.password)-1);
+        apply_sta_bssid(sta, s_cfg.bssid);
         esp_wifi_set_config(WIFI_IF_STA, &sta);
         esp_wifi_set_mode(WIFI_MODE_STA);
         s_sta_wanted = true;
@@ -299,6 +335,11 @@ esp_err_t wifi_manager_apply(const WifiConfig &cfg) {
     wifi_config_t sta = {};
     strncpy((char *)sta.sta.ssid, cfg.ssid.c_str(), sizeof(sta.sta.ssid)-1);
     strncpy((char *)sta.sta.password, cfg.password.c_str(), sizeof(sta.sta.password)-1);
+    if (!apply_sta_bssid(sta, cfg.bssid)) {
+        ESP_LOGE(TAG, "invalid BSSID: %s", cfg.bssid.c_str());
+        s_applying = false;
+        return ESP_ERR_INVALID_ARG;
+    }
 
     s_sta_wanted = true;
     s_outage_us = esp_timer_get_time();       // новое окно неудач под новые настройки

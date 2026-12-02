@@ -186,6 +186,7 @@ std::string config_store_wifi_to_json(const WifiConfig &cfg, bool mask) {
     cJSON_AddStringToObject(o, "ssid", cfg.ssid.c_str());
     cJSON_AddStringToObject(o, "password", (mask ? "***" : cfg.password).c_str());
     cJSON_AddStringToObject(o, "hostname", cfg.hostname.c_str());
+    cJSON_AddStringToObject(o, "bssid", cfg.bssid.c_str());
     cJSON_AddBoolToObject(o, "ap_fallback", cfg.ap_fallback);
     char *str = cJSON_PrintUnformatted(o);
     std::string out = str ? str : "{}";
@@ -201,6 +202,7 @@ esp_err_t config_store_wifi_from_json(const std::string &json, WifiConfig &cfg) 
     if ((v = cJSON_GetObjectItem(root, "ssid")) && cJSON_IsString(v)) cfg.ssid = v->valuestring;
     if ((v = cJSON_GetObjectItem(root, "password")) && cJSON_IsString(v) && strcmp(v->valuestring, "***") != 0) cfg.password = v->valuestring;
     if ((v = cJSON_GetObjectItem(root, "hostname")) && cJSON_IsString(v)) cfg.hostname = v->valuestring;
+    if ((v = cJSON_GetObjectItem(root, "bssid")) && cJSON_IsString(v)) cfg.bssid = v->valuestring;
     if ((v = cJSON_GetObjectItem(root, "ap_fallback")) && cJSON_IsBool(v)) cfg.ap_fallback = cJSON_IsTrue(v);
     cJSON_Delete(root);
     return ESP_OK;

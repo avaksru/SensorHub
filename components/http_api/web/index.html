@@ -81,6 +81,7 @@ main{max-width:960px;margin:0 auto;padding:16px 18px 44px;display:grid;gap:16px}
 .card h2{margin:0 0 14px;font-size:1rem;display:flex;align-items:center;justify-content:space-between;gap:8px;color:var(--color-highlight)}
 .card h2 .hs{display:flex;align-items:center;gap:7px;min-width:0;font-size:.78rem;font-weight:400;color:var(--color-shade)}
 .cols{display:grid;gap:16px;grid-template-columns:1fr 1fr;align-items:start}
+#p-conn .cols{grid-template-columns:repeat(2,1fr);grid-template-areas:"wifi mqtt" "uptime mqtt" "time time"}
 #p-scripts .cols{grid-template-columns:170px 738px;justify-content:start}
 .tg{flex:none;display:inline-block;margin-right:7px;padding:0 5px;border-radius:var(--border-radius);font-size:.68rem;font-weight:700;line-height:1.45;vertical-align:1px}
 .tg.s{background:var(--highlight-main);color:var(--color-highlight)}
@@ -101,6 +102,7 @@ main{max-width:960px;margin:0 auto;padding:16px 18px 44px;display:grid;gap:16px}
 .f .w,.f label.sw{grid-column:1/-1}
 input,select{width:100%;min-height:30px;padding:0 8px;border:1px solid var(--border-main);border-radius:var(--border-radius);background:var(--background-main);color:var(--color-main);font:inherit;transition:border-color .15s,box-shadow .15s}
 input:focus,select:focus{outline:0;border-color:var(--color-warning);box-shadow:0 0 0 2px var(--highlight-error)}
+select option{background:var(--background-main);color:var(--color-main)}
 .f label.sw{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:.9rem;font-weight:600;color:var(--color-highlight);text-transform:none;letter-spacing:0;cursor:pointer}
 .sw input{position:absolute;width:0;height:0;opacity:0}
 .tk{flex:none;width:44px;height:26px;border-radius:99px;background:var(--range-main);position:relative;transition:.2s}
@@ -239,6 +241,7 @@ body.net-off #tiles{opacity:.55}
 @media(max-width:660px){.cols,.f{grid-template-columns:1fr}header,nav{padding-left:14px;padding-right:14px}nav{padding-top:8px}nav button{flex:1;padding:9px 6px}main{padding:14px 14px 30px}.chip{font-size:.72rem}.ref{columns:1}.footer{text-align:center}}
 @media(max-width:1011px){#p-scripts .cols{grid-template-columns:1fr 1fr}}
 @media(max-width:660px){#p-scripts .cols{grid-template-columns:1fr}}
+@media(max-width:660px){#p-conn .cols{grid-template-columns:1fr;grid-template-areas:"wifi" "mqtt" "uptime" "time"}}
 </style>
 </head>
 <body>
@@ -291,20 +294,21 @@ body.net-off #tiles{opacity:.55}
   </section>
   <section id="p-conn" class="panel">
     <div class="cols">
-      <article class="card">
+      <article class="card" id="c-wifi">
         <h2><span>WiFi</span><span class="hs"><span class="dot" id="wd"></span><span id="wst">…</span></span></h2>
         <div id="ipsw" class="ipsw"><div><b>Контроллер подключён к роутеру — новый адрес: <a id="ipswurl" target="_blank" rel="noopener"></a></b></div><div class="mu">Эта страница открыта через точку доступа и скоро перестанет отвечать: подключитесь Wi-Fi этого устройства (телефона/ноута) к сети <b id="ipswssid"></b> и откройте новый адрес.</div></div>
         <div class="f">
           <label class="w">SSID<input id="wssid" placeholder="MyWiFi"></label>
           <label>Пароль<input id="wpass" type="password" placeholder="пусто — не менять"></label>
           <label>Имя хоста<input id="whost"></label>
+          <label class="w">MAC точки доступа (BSSID)<input id="wbssid" placeholder="80:29:94:1b:b4:2c — пусто = любая" autocorrect="off" autocapitalize="none" spellcheck="false" pattern="^([0-9A-Fa-f]{2}[-:]){5}([0-9A-Fa-f]{2})$"></label>
         </div>
         <div class="act">
           <button class="b" id="wsav">Подключить</button>
           <button class="b gh no" id="rb">Перезагрузка</button>
         </div>
       </article>
-      <article class="card">
+      <article class="card" id="c-mqtt">
         <h2><span>MQTT</span><span class="hs"><span class="dot" id="md"></span><span id="mst">…</span></span></h2>
         <div class="f">
           <label class="w">Broker URI<input id="muri" placeholder="mqtt://192.168.1.10:1883"></label>
@@ -317,7 +321,16 @@ body.net-off #tiles{opacity:.55}
         </div>
         <div class="act"><button class="b" id="msav">Сохранить</button></div>
       </article>
-      <article class="card" style="grid-column:1/-1">
+      <article class="card" id="c-uptime">
+        <h2>Время и uptime</h2>
+        <div class="lst">
+          <div class="kv"><span>Время на устройстве</span><b id="tdev">—</b></div>
+          <div class="kv"><span>UpTime устройства</span><b id="tup">—</b></div>
+          <div class="kv"><span>UpTime MQTT</span><b id="tmup">—</b></div>
+          <div class="kv"><span>UpTime WiFi</span><b id="twup">—</b></div>
+        </div>
+      </article>
+      <article class="card" id="c-time">
         <h2>Время — часовой пояс и NTP</h2>
         <div class="f">
           <select id="tze">
@@ -342,7 +355,6 @@ body.net-off #tiles{opacity:.55}
           </select>
           <label class="w">NTP сервер<input id="ntp" placeholder="pool.ntp.org"></label>
         </div>
-        <div class="st"><span id="ttime">…</span></div>
         <div class="act"><button class="b" id="tzsav">Сохранить</button></div>
       </article>
     </div>
@@ -871,10 +883,15 @@ async function delSensor(i){
   toast('✔ Удалено');
 }
 /* --- WiFi --- */
-async function wifiLoad(){wb=await api('/api/wifi')||{};$('wssid').value=wb.ssid||'';$('whost').value=wb.hostname||'SensorHUB'}
+let wifiConnected=false,wifiSince=null;
+let mqttConnected=false,mqttSince=null;
+async function wifiLoad(){wb=await api('/api/wifi')||{};$('wssid').value=wb.ssid||'';$('whost').value=wb.hostname||'SensorHUB';$('wbssid').value=wb.bssid||''}
 async function wifiStat(){
   const s=await api('/api/wifi/status');if(!s)return;
   const ok=!!s.sta_connected;
+  const wasOk=wifiConnected;wifiConnected=ok;
+  if(ok&&!wasOk)wifiSince=Math.floor(Date.now()/1000);
+  if(!ok)wifiSince=null;
   $('hd').classList.toggle('ok',ok);$('wd').classList.toggle('ok',ok);
   $('chip').textContent=ok?'IP '+s.ip+' · '+s.rssi+' dBm':'AP '+(s.ap_ssid||'—');
   $('wst').textContent=ok?'Подключено · IP '+s.ip+' · '+s.rssi+' dBm':'Нет сети · точка доступа '+(s.ap_ssid||'—')+(s.disconnect_reason?' ('+(s.disconnect_reason_text||s.disconnect_reason)+')':'');
@@ -890,9 +907,12 @@ async function wifiStat(){
   }
   if(moved&&!wifiStat.ipsh){wifiStat.ipsh=true;toast('✔ WiFi: новый адрес http://'+s.ip)}
   if(!moved)wifiStat.ipsh=false;
+  connUptimeRender();
 }
 $('wsav').onclick=async()=>{
-  const r=await POST('/api/wifi',{ssid:$('wssid').value.trim(),password:$('wpass').value||'***',hostname:$('whost').value.trim()||'SensorHUB',ap_fallback:wb.ap_fallback!==false});
+  const bssid=$('wbssid').value.trim();
+  if(bssid && !/^([0-9A-Fa-f]{2}[-:]){5}([0-9A-Fa-f]{2})$/.test(bssid)) return toast('⚠ Некорректный MAC адрес');
+  const r=await POST('/api/wifi',{ssid:$('wssid').value.trim(),password:$('wpass').value||'***',hostname:$('whost').value.trim()||'SensorHUB',ap_fallback:wb.ap_fallback!==false,bssid:bssid});
   if(!r)return toast('⚠ Ошибка сохранения WiFi');
   toast('Сохранено, подключаемся…');$('wpass').value='';
   for(let i=0;i<15;i++){await sl(2000);await wifiStat()}
@@ -920,17 +940,28 @@ async function mqttStat(){
   const s=await api('/api/mqtt/status');
   const d=$('md'),st=$('mst');
   if(!s)return;   /* устройства нет в сети — оставляем последнее известное состояние */
-  d.classList.toggle('ok',!!s.connected);
+  const ok=!!s.connected;
+  const wasOk=mqttConnected;mqttConnected=ok;
+  if(ok&&!wasOk)mqttSince=Math.floor(Date.now()/1000);
+  if(!ok)mqttSince=null;
+  d.classList.toggle('ok',ok);
   d.classList.toggle('warn',!!s.enabled&&!s.connected);
   st.textContent=!s.enabled?'MQTT выключен':s.connected?'Подключено к брокеру':(s.last_error?'Нет связи: '+s.last_error:'Подключение…');
+  connUptimeRender();
 }
 
 /* --- часовой пояс --- */
 /* uptime (с) -> "1d 22:01": дни и часы:минуты */
 const upStr=s=>{s=Math.max(0,Math.floor(+s||0));return ((s/86400)|0)+'d '+String(((s%86400)/3600)|0).padStart(2,'0')+':'+String(((s%3600)/60)|0).padStart(2,'0')};
-/* Строка времени/uptime рендерится отдельно, чтобы строка «тикала» от периодического опроса /api/time */
+/* Отдельная карточка «Время и uptime»: время устройства и аптаймы WiFi/MQTT */
 function timeRender(t){
-  $('ttime').textContent=t.synced?'Время на устройстве: '+t.local+' (uptime: '+upStr(t.uptime_s)+')':'Время не синхронизировано — SNTP пробует синхронизировать время автоматически сразу после подключения WiFi (сервер '+(t.ntp||'pool.ntp.org')+'), в Lua есть sync_time()';
+  if(t.synced){$('tdev').textContent=t.local;$('tup').textContent=upStr(t.uptime_s);}
+  else{$('tdev').textContent='—';$('tup').textContent='—';}
+}
+function connUptimeRender(){
+  const now=Math.floor(Date.now()/1000);
+  $('twup').textContent=wifiSince?upStr(now-wifiSince):'—';
+  $('tmup').textContent=mqttSince?upStr(now-mqttSince):'—';
 }
 async function tzLoad(){
   const t=await api('/api/time')||{};
@@ -939,7 +970,7 @@ async function tzLoad(){
   timeRender(t);
 }
 /* Тик времени устройства: время и uptime обновляются сами, пока открыта вкладка «Подключение» */
-function timeTick(){api('/api/time').then(t=>{if(t)timeRender(t)})}
+function timeTick(){api('/api/time').then(t=>{if(t){timeRender(t);connUptimeRender();}})}
 $('tzsav').onclick=async()=>{
   const r=await POST('/api/time',{tz:$('tze').value,ntp:$('ntp').value.trim()});
   r?toast('✔ Время сохранено: часовой пояс и NTP сервер'):toast('⚠ Некорректный часовой пояс или NTP сервер');
@@ -1603,20 +1634,49 @@ function propSelect(item,kind){
 function triggerStatementRow(item,types=['equals','differs','above','below','between','outside','changes','updates']){
   let html='<label class="w">Условие<select data-key="stmt">';
   let val='';
+  let val2='';
+  let selType='';
   for(const t of types){
-    const selected=item[t]!==undefined?' selected':'';
-    html+=`<option value="${t}"${selected}>${t}</option>`;
-    if(selected&&item[t]!=='')val=JSON.stringify(item[t]);
+    const selected=item[t]!==undefined?' selected':'';html+=`<option value="${t}"${selected}>${t}</option>`;
+    if(selected){selType=t; if(item[t]!==undefined&&item[t]!=='')val=JSON.stringify(item[t]);}
+  }
+  if(!selType){
+    selType='equals';
+    html=html.replace('<option value="equals">','<option value="equals" selected>');
   }
   html+='</select></label>';
+  const range=selType==='between'||selType==='outside';
+  if(range && val){
+    const s=val.replace(/^"|"$/g,'');
+    const p=s.split(',');
+    val=p[0]||''; val2=p[1]||'';
+  }
+  if(range){
+    return html+`<label class="w">От<input type="number" data-key="valueMin" step="any" value="${H(val)}"></label><label class="w">До<input type="number" data-key="valueMax" step="any" value="${H(val2)}"></label>`;
+  }
+  if(selType==='updates'){
+    return html;
+  }
+  if(selType==='changes'){
+    return html+`<label class="w">Изменение, не менее<input type="number" data-key="value" step="any" value="${H(val||'0')}"></label>`;
+  }
   return html+`<label class="w">Значение<textarea data-key="value" rows="2">${H(val)}</textarea></label>`;
 }
+
 function conditionDateTimeRow(item,type,types){
   const statement=types.find(t=>item[t]!==undefined)||'equals';
   const savedValue=item[statement];
   const value=savedValue!==undefined&&savedValue!==''?savedValue:(type==='date'?item.date:item.time)||'';
   let html='<label class="w">Условие<select data-key="stmt">';
   for(const t of types)html+=`<option value="${t}"${t===statement?' selected':''}>${t}</option>`;
+  const range=statement==='between'||statement==='outside';
+  if(range){
+    const parts=String(value).split(',');
+    const inputType=type==='time'?'time':'number';
+    const limits=type==='date'?' min="1" max="31" step="1"':'';
+    const placeholder=type==='date'?' placeholder="день месяца"':'';
+    return html+`</select></label><label class="w">От<input type="${inputType}" data-key="valueMin"${limits}${placeholder} value="${H(parts[0]||'')}"></label><label class="w">До<input type="${inputType}" data-key="valueMax"${limits}${placeholder} value="${H(parts[1]||'')}"></label>`;
+  }
   const label=type==='date'?'Дата (ДД или ДД.ММ)':'Время';
   const inputType=type==='time'?'time':'text';
   html+=`</select></label><label class="w">${label}<input type="${inputType}" data-key="value" value="${H(value)}"${type==='date'?' placeholder="ДД или ДД.ММ"':''}></label>`;
@@ -1649,17 +1709,41 @@ function triggerFields(item,type){
 function stmtRow(item,types){
   let html='<select data-key="stmt">';
   let val='';
-  for(const t of types){const selected=item[t]!==undefined?' selected':'';html+=`<option value="${t}"${selected}>${t}</option>`;if(selected)val=JSON.stringify(item[t]);}
-  html+=`</select><input data-key="value" placeholder="значение" value="${H(val)}">`;
-  return html;
+  let val2='';
+  let selType='';
+  for(const t of types){const selected=item[t]!==undefined?' selected':'';html+=`<option value="${t}"${selected}>${t}</option>`;if(selected){selType=t; if(item[t]!==undefined)val=JSON.stringify(item[t]);}}
+  html+='</select>';
+  const range=selType==='between'||selType==='outside';
+  if(range && val){
+    const s=val.replace(/^"|"$/g,'');
+    const p=s.split(',');
+    val=p[0]||''; val2=p[1]||'';
+  }
+  if(range){
+    return html+`<input type="number" data-key="valueMin" step="any" placeholder="от" value="${H(val)}"><input type="number" data-key="valueMax" step="any" placeholder="до" value="${H(val2)}">`;
+  }
+  return html+`<input data-key="value" placeholder="значение" value="${H(val)}">`;
 }
+
 function actionStmtRow(item,types){
   let html='<select data-key="stmt">';
   let val='';
-  for(const t of types){const selected=item[t]!==undefined?' selected':'';html+=`<option value="${t}"${selected}>${t}</option>`;if(selected)val=JSON.stringify(item[t]);}
-  html+=`</select><input data-key="value" placeholder="значение" value="${H(val)}">`;
-  return html;
+  let val2='';
+  let selType='';
+  for(const t of types){const selected=item[t]!==undefined?' selected':'';html+=`<option value="${t}"${selected}>${t}</option>`;if(selected){selType=t; if(item[t]!==undefined)val=JSON.stringify(item[t]);}}
+  html+='</select>';
+  const range=selType==='between'||selType==='outside';
+  if(range && val){
+    const s=val.replace(/^"|"$/g,'');
+    const p=s.split(',');
+    val=p[0]||''; val2=p[1]||'';
+  }
+  if(range){
+    return html+`<input type="number" data-key="valueMin" step="any" placeholder="от" value="${H(val)}"><input type="number" data-key="valueMax" step="any" placeholder="до" value="${H(val2)}">`;
+  }
+  return html+`<input data-key="value" placeholder="значение" value="${H(val)}">`;
 }
+
 function baseFields(item,kind,section){
   let h='';
   if(kind==='property'){
@@ -1719,7 +1803,16 @@ function renderList(containerId,arr,kind){
     h+='</div>';
     return h;
   }).join('');
-  c.querySelectorAll('input,select,textarea').forEach(el=>el.onchange=()=>collectAu());
+  c.querySelectorAll('input,select,textarea').forEach(el=>{
+    el.onchange=()=>{
+      collectAu();
+      if(el.dataset.key==='stmt'){
+        if(kind==='trigger')renderTriggers();
+        else if(kind==='condition')renderConditions();
+        else renderActions();
+      }
+    };
+  });
   c.querySelectorAll('[data-key="propSel"]').forEach(sel=>{
     const update=()=>{
       const [sid,prop]=(sel.value||'|').split('|');
@@ -1751,7 +1844,7 @@ function collectAu(){
       const o={type:type,active:true};
       el.querySelectorAll('[data-key]').forEach(k=>{
         const name=k.dataset.key;
-        if(name==='stmt'||name==='value'||name==='propSel'||name==='type')return;
+        if(name==='stmt'||name==='value'||name==='valueMin'||name==='valueMax'||name==='propSel'||name==='type')return;
         if(name==='active'||name==='force'||name==='startup'){o[name]=k.checked;return}
         let v=k.value;
         if(k.type==='number')v=+v;
@@ -1760,7 +1853,24 @@ function collectAu(){
         else o[name]=v;
       });
       const sel=el.querySelector('[data-key="stmt"]');
-      if(sel){const st=sel.value;if(st){const inp=el.querySelector('[data-key="value"]');let v=inp?inp.value:'';try{v=JSON.parse(v)}catch(_){}o[st]=v;}}
+      if(sel){const st=sel.value;if(st){
+        if(st==='between'||st==='outside'){
+          const mn=el.querySelector('[data-key="valueMin"]');
+          const mx=el.querySelector('[data-key="valueMax"]');
+          o[st]=(mn?mn.value:'')+','+(mx?mx.value:'');
+        }else if(st==='updates'){
+          o[st]=true;
+        }else if(st==='changes'){
+          const inp=el.querySelector('[data-key="value"]');
+          let v=inp?(inp.value.trim()!==''?+inp.value:0):0;
+          o[st]=v;
+        }else{
+          const inp=el.querySelector('[data-key="value"]');
+          let v=inp?inp.value:'';
+          try{v=JSON.parse(v)}catch(_){}
+          o[st]=v;
+        }
+      }}
       arr.push(o);
     });
     return arr;
@@ -1774,6 +1884,20 @@ function collectAu(){
 function renderTriggers(){renderList('atrig',auCurrent.triggers,'trigger')}
 function renderConditions(){renderList('acond',auCurrent.conditions,'condition')}
 function renderActions(){renderList('aactions',auCurrent.actions,'action')}
+function isValidAutomationRange(item,key){
+  if(item[key]===undefined)return true;
+  const bounds=String(item[key]).split(',');
+  if(bounds.length!==2||bounds.some(v=>v.trim()===''))return false;
+  if(item.type==='date')
+    return bounds.every(v=>Number.isInteger(Number(v))&&Number(v)>=1&&Number(v)<=31);
+  if(item.type==='time')
+    return bounds.every(v=>/^([01]\d|2[0-3]):[0-5]\d$/.test(v));
+  return bounds.every(v=>Number.isFinite(Number(v)));
+}
+function automationRangesValid(){
+  return [...auCurrent.triggers,...auCurrent.conditions].every(item=>
+    isValidAutomationRange(item,'between')&&isValidAutomationRange(item,'outside'));
+}
 function luaScriptOptions(script){
   const scripts=sfs.filter(f=>/^[A-Za-z0-9_-]{1,43}\.lua$/.test(f.name)&&hupd(f));
   const opts=['<option value="">— выберите скрипт —</option>'];
@@ -1832,6 +1956,7 @@ $('asav').onclick=async()=>{
   if(!auCurrent.name){toast('⚠ Введите название');return}
   if(!auCurrent.triggers.length){toast('⚠ Добавьте хотя бы один триггер');return}
   if(!auCurrent.actions.length){toast('⚠ Добавьте хотя бы одно действие');return}
+  if(!automationRangesValid()){toast('⚠ Укажите обе границы диапазона корректно');return}
   if(auCurrent.actions.some(a=>a.type==='lua'&&!/^[A-Za-z0-9_-]{1,43}\.lua$/.test(a.script||''))){toast('⚠ Выберите Lua-скрипт из списка');return}
   if(!auEdit)delete auCurrent.uuid;
   const r=await POST('/api/automations',auCurrent);

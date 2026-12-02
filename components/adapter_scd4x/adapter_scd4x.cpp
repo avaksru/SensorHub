@@ -99,7 +99,9 @@ bool Scd4xAdapter::init(const SensorConfig &cfg)
     if (!dev_) return false;
 
     /* Датчик мог остаться в периодическом режиме после перезагрузки шин — останавливаем.
-       Если датчика нет, команда просто не АК'ается — ниже всё равно проверим связь. */
+       Если датчика нет, команда просто не АК'ается — ниже всё равно проверим связь.
+       Datasheet: stop-to-idle — до 500 мс; сначала короткая пауза, а если связь
+       не появилась, дожидаемся оставшееся время и повторяем попытку. */
     scd4x_write_cmd(dev_, SCD4X_CMD_STOP);
     scd4x_delay_ms(20);
 
@@ -107,6 +109,13 @@ bool Scd4xAdapter::init(const SensorConfig &cfg)
     uint16_t ser[3];
     esp_err_t err = scd4x_write_cmd(dev_, SCD4X_CMD_GET_SERIAL);
     if (err == ESP_OK) err = scd4x_read_words(dev_, 3, ser, 2);
+    if (err != ESP_OK) {
+        /* После программной перезагрузки/OTA датчик часто ещё выходит из
+           периодического режима — даём ему оставшиеся ~480 мс и пробуем снова. */
+        scd4x_delay_ms(480);
+        err = scd4x_write_cmd(dev_, SCD4X_CMD_GET_SERIAL);
+        if (err == ESP_OK) err = scd4x_read_words(dev_, 3, ser, 2);
+    }
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "%s: SCD4x не отвечает (адрес 0x%02X): %s",
                  cfg_.id.c_str(), cfg.i2c_addr, esp_err_to_name(err));
