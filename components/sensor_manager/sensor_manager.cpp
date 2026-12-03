@@ -43,8 +43,8 @@ void sensor_manager_set_automation(LocalAutomation *automation) {
 #define POLL_TICK_MS 500
 
 static std::string sensor_manager_hostname() {
-    MqttConfig cfg;
-    config_store_load_mqtt(cfg);
+    WifiConfig cfg;
+    config_store_load_wifi(cfg);
     if (!cfg.hostname.empty() && cfg.hostname != "SensorHUB") return cfg.hostname;
     std::string mac = mqtt_manager_effective_client_id();
     return "SensorHUB_" + mac.substr(std::max(0, (int)mac.size() - 6));

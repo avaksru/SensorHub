@@ -59,7 +59,9 @@ extern "C" void app_main(void)
     static LocalAutomation automation;
     MqttConfig mqtt_cfg;
     config_store_load_mqtt(mqtt_cfg);
-    std::string host = mqtt_cfg.hostname;
+    WifiConfig wifi_cfg;
+    config_store_load_wifi(wifi_cfg);
+    std::string host = wifi_cfg.hostname;
     if (host.empty() || host == "SensorHUB") {
         std::string mac = mqtt_manager_effective_client_id();
         host = "SensorHUB_" + mac.substr(std::max(0, (int)mac.size() - 6));

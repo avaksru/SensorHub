@@ -52,8 +52,8 @@ static std::string read_body(httpd_req_t *req, size_t max_len = 16384);
 static LocalAutomation *s_automation = nullptr;
 
 static std::string automation_hostname() {
-    MqttConfig cfg;
-    if (config_store_load_mqtt(cfg) != ESP_OK) return "SensorHUB";
+    WifiConfig cfg;
+    if (config_store_load_wifi(cfg) != ESP_OK) return "SensorHUB";
     if (cfg.hostname.empty()) return "SensorHUB";
     return cfg.hostname;
 }
