@@ -1783,9 +1783,10 @@ static esp_err_t server_start_once(void) {
        переполнение стека httpd затирает соседние блоки кучи молча и ломает
        пул (Load access fault в heap_caps_get_largest_free_block) */
     config.stack_size = 8192;
-    config.max_open_sockets = 16;       /* WS-log + UI + MQTT/Discovery трафик — больше слотов
-                                           для одновременных сессий; lwIP в SensorHub обычно
-                                           справляется, а старые сессии вытесняются ниже */
+    config.max_open_sockets = 10;       /* ограничение ESP-IDF httpd: сумма
+                                           клиентских + внутренних ≤ 13. 10 клиентских
+                                           сессий достаточно для WS-log + UI; LRU-purge
+                                           и keep-alive быстро вытеснят мёртвые сессии */
     /* слоты = пары URI+метод: текущих маршрутов 45 (с автоматизациями);
        с запасом до 64, чтобы новые эндпоинты не вытесняли старые */
     config.max_uri_handlers = 64;
@@ -1795,7 +1796,19 @@ static esp_err_t server_start_once(void) {
     config.keep_alive_interval = 1;      /* интервал между keep-alive пробами */
     config.keep_alive_count = 3;       /* 3 неответа — сокет принудительно закрывается */
     config.close_fn = close_fd_cb;
-    ESP_RETURN_ON_ERROR(httpd_start(&s_server, &config), TAG, "httpd start");
+    esp_err_t start_err = httpd_start(&s_server, &config);
+    if (start_err == ESP_ERR_INVALID_ARG) {
+        /* В некоторых сборках httpd допускает max_open_sockets ≤ 10 клиентских + 3 внутренних,
+           в других — ≤ 7. Если текущее значение отклонили, пробуем безопасный дефолт. */
+        ESP_LOGW(TAG, "httpd rejected config (likely max_open_sockets), trying safe default");
+        config.max_open_sockets = 7;
+        config.keep_alive_enable = true;
+        config.keep_alive_idle = 5;
+        config.keep_alive_interval = 1;
+        config.keep_alive_count = 3;
+        start_err = httpd_start(&s_server, &config);
+    }
+    ESP_RETURN_ON_ERROR(start_err, TAG, "httpd start");
 
     /* GCC с -Wmissing-field-initializers ругается на неполные инициализаторы
        httpd_uri_t (поля WebSocket is_websocket/handle_ws_control_frames/

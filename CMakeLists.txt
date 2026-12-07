@@ -15,7 +15,7 @@ if(NOT DEFINED ENV{IOT_SOLUTION_PATH})
         message(FATAL_ERROR
             "IOT_SOLUTION_PATH не задан, а '${_iot_fallback}' не содержит components/i2c_bus "
             "(проект теперь лежит отдельно от esp-iot-solution). Укажите путь к esp-iot-solution: "
-            "set IOT_SOLUTION_PATH=C:\\GitHub\\AVAKS\\esp-iot-solution\\esp-iot-solution — "
+            "set IOT_SOLUTION_PATH=C:\\GitHub\\AVAKS\\HOMEd\\esp-iot-solution — "
             "для VS Code: добавьте его в idf.customExtraVars в .vscode/settings.json")
     endif()
 endif()

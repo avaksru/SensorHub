@@ -3,7 +3,7 @@ $OutputEncoding = [System.Text.Encoding]::UTF8
 $ErrorActionPreference = "Stop"
 & 'C:\Espressif\tools\Microsoft.v6.1.PowerShell_profile.ps1'
 Set-Location 'C:\GitHub\AVAKS\HOMEd\SensorHub'
-$env:IOT_SOLUTION_PATH = 'C:\GitHub\AVAKS\esp-iot-solution'
+$env:IOT_SOLUTION_PATH = 'C:\GitHub\AVAKS\HOMEd\esp-iot-solution'
 $Target = 'esp32c6'
 $Defaults = 'sdkconfig.defaults;sdkconfig.c6_8mb_ota'
 Remove-Item -Recurse -Force build -ErrorAction SilentlyContinue

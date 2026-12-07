@@ -12,7 +12,7 @@ param([ValidateSet('esp32-4mb-ota','esp32c6-4mb-noota','esp32c6-8mb-ota','esp32s
 $ErrorActionPreference = "Stop"
 & 'C:\Espressif\tools\Microsoft.v6.1.PowerShell_profile.ps1'
 Set-Location 'C:\GitHub\AVAKS\HOMEd\SensorHub'
-$env:IOT_SOLUTION_PATH = 'C:\GitHub\AVAKS\esp-iot-solution'
+$env:IOT_SOLUTION_PATH = 'C:\GitHub\AVAKS\HOMEd\esp-iot-solution'
 
 switch ($Variant) {
     'esp32-4mb-ota'     { $Target = 'esp32';   $Defaults = 'sdkconfig.defaults' }

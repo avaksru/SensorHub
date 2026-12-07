@@ -281,9 +281,19 @@ static esp_err_t append_hour_point(const std::string &sensor, const std::string 
     HourFileHeader hdr;
     esp_err_t err = read_header(f, &hdr);
     if (err != ESP_OK) { fclose(f); return err; }
+    if (hdr.max_points == 0 || hdr.head >= hdr.max_points ||
+        hdr.count > hdr.max_points ||
+        hdr.max_points > (uint32_t)((LONG_MAX - (long)sizeof(hdr)) /
+                                    (long)sizeof(RecorderHourPoint))) {
+        fclose(f);
+        return ESP_FAIL;
+    }
     long offset = (long)sizeof(hdr) + (long)hdr.head * (long)sizeof(RecorderHourPoint);
-    fseek(f, offset, SEEK_SET);
-    if (fwrite(&pt, sizeof(pt), 1, f) != 1) { fclose(f); return ESP_FAIL; }
+    if (fseek(f, offset, SEEK_SET) != 0 ||
+        fwrite(&pt, sizeof(pt), 1, f) != 1) {
+        fclose(f);
+        return ESP_FAIL;
+    }
     hdr.head = (hdr.head + 1) % hdr.max_points;
     if (hdr.count < hdr.max_points) hdr.count++;
     err = write_header(f, &hdr);
@@ -300,6 +310,13 @@ static esp_err_t read_raw_points(const std::string &sensor, const std::string &a
     if (!f) return ESP_FAIL;
     RawFileHeader hdr;
     if (read_header(f, &hdr) != ESP_OK) { fclose(f); return ESP_FAIL; }
+    if (hdr.max_points == 0 || hdr.head >= hdr.max_points ||
+        hdr.count > hdr.max_points ||
+        hdr.max_points > (uint32_t)((LONG_MAX - (long)sizeof(hdr)) /
+                                    (long)sizeof(RecorderRawPoint))) {
+        fclose(f);
+        return ESP_FAIL;
+    }
     if (hdr.count == 0) { fclose(f); return ESP_OK; }
     if (!recorder_heap_check((size_t)hdr.count * sizeof(RecorderRawPoint))) {
         fclose(f);
@@ -340,6 +357,13 @@ static esp_err_t read_hour_points(const std::string &sensor, const std::string &
     if (!f) return ESP_FAIL;
     HourFileHeader hdr;
     if (read_header(f, &hdr) != ESP_OK) { fclose(f); return ESP_FAIL; }
+    if (hdr.max_points == 0 || hdr.head >= hdr.max_points ||
+        hdr.count > hdr.max_points ||
+        hdr.max_points > (uint32_t)((LONG_MAX - (long)sizeof(hdr)) /
+                                    (long)sizeof(RecorderHourPoint))) {
+        fclose(f);
+        return ESP_FAIL;
+    }
     if (hdr.count == 0) { fclose(f); return ESP_OK; }
     if (!recorder_heap_check((size_t)hdr.count * sizeof(RecorderHourPoint))) {
         fclose(f);
@@ -749,16 +773,18 @@ esp_err_t data_recorder_run_hour_aggregation(void) {
 
         try {
             std::vector<RecorderRawPoint> pts;
+            std::vector<RecorderRawPoint> pending_points;
             {
                 std::lock_guard<std::mutex> lock(s_mtx);
-                if (read_raw_points(it.sensor, it.attr, pts) != ESP_OK) continue;
-                aggregate_raw_points_in_range(pts, previous_hour, current_hour, sum, minv, maxv, count);
                 auto pending = s_pending_raw_points.find(std::make_pair(it.sensor, it.attr));
                 if (pending != s_pending_raw_points.end()) {
-                    aggregate_raw_points_in_range(pending->second, previous_hour, current_hour,
-                                                  sum, minv, maxv, count);
+                    pending_points = pending->second;
                 }
             }
+            if (read_raw_points(it.sensor, it.attr, pts) != ESP_OK) continue;
+            aggregate_raw_points_in_range(pts, previous_hour, current_hour, sum, minv, maxv, count);
+            aggregate_raw_points_in_range(pending_points, previous_hour, current_hour,
+                                          sum, minv, maxv, count);
             has_data = count > 0;
         } catch (const std::bad_alloc &) {
             ESP_LOGW(TAG, "hour aggregation failed for %s.%s: out of memory", it.sensor.c_str(), it.attr.c_str());
@@ -972,7 +998,7 @@ esp_err_t data_recorder_init(SensorManager *manager) {
         }
     }
 
-    BaseType_t r = xTaskCreate(recorder_loop_task, "recorder", 4096, nullptr, 5, nullptr);
+    BaseType_t r = xTaskCreate(recorder_loop_task, "recorder", 8192, nullptr, 5, nullptr);
     if (r != pdPASS) return ESP_FAIL;
 
     ESP_LOGI(TAG, "recorder initialized, %u items", (unsigned)s_items.size());
