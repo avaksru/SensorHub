@@ -2011,11 +2011,17 @@ function logLine(s){
 let lw=null,lwT=null;
 function lwOpen(){
   try{lw=new WebSocket('ws://'+location.host+'/api/log/ws')}catch(e){setTimeout(lwOpen,3000);return}
-  lw.onopen=()=>{console.info('%c[serial] поток serial-лога подключен','color:#7c9c62;font-weight:600');clearInterval(lwT);lwT=setInterval(()=>{if(lw&&lw.readyState===1)lw.send('1')},250)};
+  lw.onopen=()=>{console.info('%c[serial] поток serial-лога подключен','color:#7c9c62;font-weight:600');clearInterval(lwT);lwT=setInterval(()=>{if(lw&&lw.readyState===1)lw.send('1')},1000)};
   lw.onmessage=e=>{(e.data||'').split('\n').forEach(l=>{if(!l)return;l[0]==='!'?console.warn(l):logLine(l)})};
   lw.onclose=()=>{clearInterval(lwT);setTimeout(lwOpen,netOff?10000:2000)};   /* пока контроллер недоступен — реже долбиться сокетом */
   lw.onerror=()=>{try{lw&&lw.close()}catch(_){}}
 }
+/* В фоновой вкладке serial-лог не нужен — закрываем WS, чтобы не тратить
+   сокеты и не генерить лишний трафик; при возврате вкладки восстанавливаем. */
+document.addEventListener('visibilitychange',()=>{
+  if(document.hidden){clearInterval(lwT);try{lw&&lw.close()}catch(_){}}
+  else{setTimeout(lwOpen,200);}
+});
 lwOpen();
 
 /* --- резервная копия: сенсоры + скрипты одним JSON-файлом --- */

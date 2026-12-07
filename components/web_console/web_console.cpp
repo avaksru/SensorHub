@@ -20,6 +20,51 @@ static const char *TAG = "web_console";
 #define WC_SNAPSHOT_MAX 64     /* строк в JSON-снимке GET /api/log */
 #define WC_PING_BUF     16     /* входящие контрольные кадры (PING) короткие */
 
+/* --- UTF-8 санитайзер ---------------------------------------------------
+   esp_http_server требует, чтобы текстовые WS-кадры были валидным UTF-8.
+   Лог может содержать: (а) следы ANSI-escape (уже вырезаны), (б) байты,
+   не являющиеся валидной UTF-8 последовательностью (например, обрывки
+   многобайтовых символов при парсинге). Заменяем такие байты на '?'.
+   Возвращает длину out в байтах (без '\0'). */
+static size_t sanitize_utf8(const char *in, size_t in_len, char *out, size_t out_max) {
+    size_t i = 0, o = 0;
+    while (i < in_len && o < out_max - 1) {
+        unsigned char c = (unsigned char)in[i];
+        int need = 0;
+        uint32_t cp = 0;
+        if ((c & 0x80) == 0) { need = 0; cp = c; }
+        else if ((c & 0xE0) == 0xC0) { need = 1; cp = c & 0x1F; }
+        else if ((c & 0xF0) == 0xE0) { need = 2; cp = c & 0x0F; }
+        else if ((c & 0xF8) == 0xF0) { need = 3; cp = c & 0x07; }
+        else { out[o++] = '?'; i++; continue; }
+
+        bool valid = true;
+        for (int k = 0; k < need && valid; k++) {
+            if (i + 1 + k >= in_len) { valid = false; break; }
+            unsigned char n = (unsigned char)in[i + 1 + k];
+            if ((n & 0xC0) != 0x80) { valid = false; break; }
+            cp = (cp << 6) | (n & 0x3F);
+        }
+        /* дополнительные проверки */
+        if (valid) {
+            if (need == 1 && cp < 0x80) valid = false;       /* overlong */
+            if (need == 2 && cp < 0x800) valid = false;
+            if (need == 3 && cp < 0x10000) valid = false;
+            if (cp >= 0x110000) valid = false;
+            if (cp >= 0xD800 && cp <= 0xDFFF) valid = false; /* surrogate */
+        }
+        if (!valid) {
+            out[o++] = '?';
+            i++;
+            continue;
+        }
+        for (int k = 0; k <= need && o < out_max - 1; k++) out[o++] = in[i + k];
+        i += need + 1;
+    }
+    out[o] = '\0';
+    return o;
+}
+
 /* Захват лога: esp_log_set_vprintf() перехватывает ВЕСЬ вывод, реально
    уходящий в serial (ESP_LOGx прошедшие фильтр уровня; голые printf()
    минуют esp_log и в буфер не попадают). Предыдущий обработчик вызывается
@@ -132,32 +177,53 @@ static WsClient *subscribe_locked(int fd) {
 }
 
 /* Отправить клиенту все строки с его курсора батчами ≤ WC_OUT_MAX.
-   Слоты диапазона [cursor, head) стабильны для чтения без блокировки:
-   слот перезаписывается только при записи строки номером ≥ текущей головы,
-   а запись слота под mux всегда завершается раньше инкремента s_head
-   (одно ядро ESP32-C6). */
+   Каждая строка копируется под критической секцией, чтобы писатель не
+   перезаписал слот параллельно; затем строка санитизируется до валидного
+   UTF-8, потому что текстовый WS-кадр с невалидными байтами браузер
+   разорвёт с ошибкой "Could not decode a text frame as UTF-8". */
 static esp_err_t send_pending(httpd_req_t *req, WsClient *c) {
-    static char out[WC_OUT_MAX];         /* обработчик всегда в httpd-задаче */
+    static char raw[WC_LINE_MAX];      /* исходная строка из кольца */
+    static char out[WC_OUT_MAX];       /* батч для отправки */
     uint32_t head = s_head;
     while (c->cursor < head) {
         size_t used = 0;
         uint32_t upto = c->cursor;
+        bool dropped = false;
         portENTER_CRITICAL(&s_mux);
         head = s_head;
         /* Клиент сильно отстал — отдаём только последние WC_RING строк */
         if (head - c->cursor > WC_RING) {
             upto = head - WC_RING;
-            used = (size_t)snprintf(out, sizeof(out),
-                                    "!потеряно %u строк лога (медленный клиент)",
-                                    (unsigned)(upto - c->cursor));
+            dropped = true;
         }
         portEXIT_CRITICAL(&s_mux);
+
+        if (dropped) {
+            char warn[WC_LINE_MAX], warn_clean[WC_LINE_MAX];
+            size_t wl = snprintf(warn, sizeof(warn),
+                                 "!потеряно %u строк лога (медленный клиент)",
+                                 (unsigned)(upto - c->cursor));
+            size_t clean_wl = sanitize_utf8(warn, wl, warn_clean, sizeof(warn_clean));
+            if (clean_wl && used + clean_wl + 1 <= sizeof(out)) {
+                memcpy(out + used, warn_clean, clean_wl);
+                used += clean_wl;
+                out[used++] = '\n';
+            }
+        }
+
         while (upto < head) {
-            const char *l = s_ring[upto % WC_RING];
-            size_t ll = strlen(l);
-            if (used + ll + 1 > sizeof(out)) break;
-            memcpy(out + used, l, ll);
-            used += ll;
+            portENTER_CRITICAL(&s_mux);
+            memcpy(raw, s_ring[upto % WC_RING], WC_LINE_MAX);
+            head = s_head;
+            portEXIT_CRITICAL(&s_mux);
+
+            size_t ll = strnlen(raw, WC_LINE_MAX);
+            char line[WC_LINE_MAX];
+            size_t clean_len = sanitize_utf8(raw, ll, line, sizeof(line));
+            if (clean_len == 0) { upto++; continue; }
+            if (used + clean_len + 1 > sizeof(out)) break;
+            memcpy(out + used, line, clean_len);
+            used += clean_len;
             out[used++] = '\n';
             upto++;
         }
@@ -191,13 +257,13 @@ esp_err_t web_console_ws_handler(httpd_req_t *req) {
     if (pkt.len > 0) {
         pkt.payload = buf;
         if (httpd_ws_recv_frame(req, &pkt, sizeof(buf)) != ESP_OK) return ESP_FAIL;
-        if (pkt.type == HTTPD_WS_TYPE_PING) {
-            httpd_ws_frame_t pong = {};
-            pong.type = HTTPD_WS_TYPE_PONG;
-            pong.payload = pkt.payload;
-            pong.len = pkt.len;
-            return httpd_ws_send_frame(req, &pong);
-        }
+    }
+    if (pkt.type == HTTPD_WS_TYPE_PING) {
+        httpd_ws_frame_t pong = {};
+        pong.type = HTTPD_WS_TYPE_PONG;
+        pong.payload = (pkt.len > 0) ? pkt.payload : nullptr;
+        pong.len = pkt.len;
+        return httpd_ws_send_frame(req, &pong);
     }
     int fd = httpd_req_to_sockfd(req);
     WsClient *c;
@@ -220,7 +286,11 @@ esp_err_t web_console_log_handler(httpd_req_t *req) {
     cJSON *o = cJSON_CreateObject();
     if (!o) return httpd_resp_send_500(req);
     cJSON *arr = cJSON_AddArrayToObject(o, "lines");
-    for (uint32_t i = 0; i < n; i++) cJSON_AddItemToArray(arr, cJSON_CreateString(snap[i]));
+    for (uint32_t i = 0; i < n; i++) {
+        char clean[WC_LINE_MAX];
+        size_t cl = sanitize_utf8(snap[i], strnlen(snap[i], WC_LINE_MAX), clean, sizeof(clean));
+        cJSON_AddItemToArray(arr, cJSON_CreateString(clean));
+    }
     cJSON_AddNumberToObject(o, "total", (double)head);
     cJSON_AddNumberToObject(o, "first", (double)beg);
     char *str = cJSON_PrintUnformatted(o);

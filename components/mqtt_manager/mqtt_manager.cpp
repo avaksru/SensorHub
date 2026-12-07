@@ -188,8 +188,14 @@ esp_err_t mqtt_manager_init(void) {
     c.credentials.username = s_cfg.username.c_str();
     c.credentials.authentication.password = s_cfg.password.c_str();
     c.credentials.client_id = s_cfg.client_id.c_str();
-    c.session.keepalive = 30;              /* быстрее обнаруживаем "мёртвую" связь */
+    c.session.keepalive = 60;              /* реже пингуем при высокой нагрузке,
+                                                но всё ещё быстрее стандартных 120 с */
     c.network.reconnect_timeout_ms = 5000; /* esp-mqtt сам ретраит каждые 5 с */
+    c.network.timeout_ms = 10000;          /* таймаут TCP-операций; по умолчанию
+                                                слишком короткий при загруженном httpd */
+    c.buffer.size = 1024;                  /* входной буфер */
+    c.buffer.out_size = 2048;              /* исходящий буфер — больше, чтобы влезали
+                                                пачки QoS-1 публикаций от recorder */
     c.session.last_will.topic = lwt_topic.c_str();
     c.session.last_will.msg = "{\"status\":\"offline\"}";
     c.session.last_will.msg_len = strlen(c.session.last_will.msg);
@@ -241,8 +247,12 @@ esp_err_t mqtt_manager_apply(const MqttConfig &cfg) {
     c.credentials.username = cfg.username.c_str();
     c.credentials.authentication.password = cfg.password.c_str();
     c.credentials.client_id = s_cfg.client_id.c_str();
-    c.session.keepalive = 30;              /* быстрее обнаруживаем "мёртвую" связь */
+    c.session.keepalive = 60;              /* реже пингуем при высокой нагрузке,
+                                                но всё ещё быстрее стандартных 120 с */
     c.network.reconnect_timeout_ms = 5000; /* esp-mqtt сам ретраит каждые 5 с */
+    c.network.timeout_ms = 10000;          /* таймаут TCP-операций */
+    c.buffer.size = 1024;
+    c.buffer.out_size = 2048;
     c.session.last_will.topic = lwt_topic.c_str();
     c.session.last_will.msg = "{\"status\":\"offline\"}";
     c.session.last_will.msg_len = strlen(c.session.last_will.msg);

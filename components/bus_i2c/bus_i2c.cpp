@@ -88,5 +88,10 @@ int bus_i2c_scan(const char *name, int sda_gpio, int scl_gpio, BusScanEntry *out
 void bus_i2c_reset(void)
 {
     std::lock_guard<std::mutex> lock(g_mtx);
+    for (auto &kv : g_buses) {
+        if (kv.second.handle) {
+            i2c_bus_delete(&kv.second.handle);
+        }
+    }
     g_buses.clear();
 }

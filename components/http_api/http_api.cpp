@@ -1783,12 +1783,17 @@ static esp_err_t server_start_once(void) {
        переполнение стека httpd затирает соседние блоки кучи молча и ломает
        пул (Load access fault в heap_caps_get_largest_free_block) */
     config.stack_size = 8192;
-    config.max_open_sockets = 12;       /* 9 клиентских сессий + 3 внутренних сокета HTTPD */
-        /* слоты = пары URI+метод: текущих маршрутов 45 (с автоматизациями);
-           с запасом до 64, чтобы новые эндпоинты не вытесняли старые */
-        config.max_uri_handlers = 64;
+    config.max_open_sockets = 16;       /* WS-log + UI + MQTT/Discovery трафик — больше слотов
+                                           для одновременных сессий; lwIP в SensorHub обычно
+                                           справляется, а старые сессии вытесняются ниже */
+    /* слоты = пары URI+метод: текущих маршрутов 45 (с автоматизациями);
+       с запасом до 64, чтобы новые эндпоинты не вытесняли старые */
+    config.max_uri_handlers = 64;
     config.lru_purge_enable = true;      /* вытеснять самые старые сессии при нехватке слотов */
     config.keep_alive_enable = true;     /* забирать зависшие подключения */
+    config.keep_alive_idle = 5;          /* 5 с простоя — проверка/закрытие мёртвой сессии */
+    config.keep_alive_interval = 1;      /* интервал между keep-alive пробами */
+    config.keep_alive_count = 3;       /* 3 неответа — сокет принудительно закрывается */
     config.close_fn = close_fd_cb;
     ESP_RETURN_ON_ERROR(httpd_start(&s_server, &config), TAG, "httpd start");
 
