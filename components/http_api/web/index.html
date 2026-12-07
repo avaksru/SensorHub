@@ -147,6 +147,9 @@ select option{background:var(--background-main);color:var(--color-main)}
 .edt:hover{color:var(--color-highlight);background:var(--background-hover);border-color:var(--color-warning)}
 .chart{flex:none;width:28px;height:28px;border:1px solid var(--border-main);border-radius:var(--border-radius);background:var(--background-main);color:var(--color-shade);font-size:15px;cursor:pointer;transition:.15s;display:inline-flex;align-items:center;justify-content:center;margin-left:4px}
 .chart:hover{color:var(--color-warning);background:var(--background-hover);border-color:var(--color-warning)}
+.homed{flex:none;width:26px;height:26px;border:1px solid var(--border-main);border-radius:var(--border-radius);background:var(--background-main);color:var(--color-shade);font-size:13px;font-weight:700;cursor:pointer;transition:.15s;display:inline-flex;align-items:center;justify-content:center}
+.homed.on{border-color:var(--color-warning);color:var(--color-warning);background:var(--highlight-main)}
+.homed:hover{border-color:var(--color-warning)}
 .ctl{flex:none;padding:3px 10px;border:1px solid var(--border-main);border-radius:99px;background:var(--background-main);color:var(--color-shade);font:700 .72rem system-ui,sans-serif;cursor:pointer;transition:.15s}
 .ctl:hover{color:var(--color-warning);border-color:var(--color-warning)}
 .ctl.on{background:var(--color-success);border-color:var(--color-success);color:#fff}
@@ -316,6 +319,7 @@ body.net-off #tiles{opacity:.55}
           <label>Пароль<input id="mpa" type="password" placeholder="пусто — не менять"></label>
           <label>Client ID (MAC)<input id="mcid" readonly placeholder="MAC устройства"></label>
           <label>Префикс топика<input id="mpf"></label>
+          <label>Префикс HOMEd<input id="mhp" placeholder="homed"></label>
           <label class="sw"><span>Включить MQTT</span><input type="checkbox" id="men"><i class="tk"></i></label>
         </div>
         <div class="act"><button class="b" id="msav">Сохранить</button></div>
@@ -386,7 +390,7 @@ body.net-off #tiles{opacity:.55}
         <details style="margin-top:10px"><summary style="cursor:pointer;color:var(--color-shade);font-size:.85rem">Справочник</summary>
           <div id="rtabs" class="rtabs"><button data-r="s" class="on">API скриптов</button><button data-r="f">Примитивы fx</button></div>
           <div id="ref-s" class="ref">
-            <div><b>on_update()</b> — вызывается по poll_interval; верните <i>{ключ=число}</i> — это станет показаниями элемента</div>
+            <div><b>on_update()</b> — вызывается по poll_interval; верните <i>{value=число, label="текст"}</i> — числа и строки станут показаниями элемента (график — только для чисел)</div>
             <div><b>sensors[id]</b> — данные любых элементов по ID со страницы «Сенсоры» (<i>sensors.temp_room.temperature</i>)</div>
             <div><b>virtual_get(id)</b> — значение виртуального элемента по ID (страница «Сенсоры»): поле ввода (INPUT) — число, если введено число, иначе строка (текст); виртуальный переключатель (SWITCH) — 1/0 · <b>virtual_set(id, знач)</b> — записать значение (сохраняется в памяти устройства)</div>
             <div><b>read(id)</b> — синоним sensors[id] · <b>self.id</b> — ID этого элемента · <b>self.script</b> — файл</div>
@@ -522,7 +526,11 @@ body.net-off #tiles{opacity:.55}
       <label id="inDeblbl" style="display:none">Антидребезг, мс<input id="inDeb" type="number" value="50" step="10"></label>
       <label class="w">Период опроса, мс<input id="int" type="number" value="5000" step="100"></label>
       <label class="w">Единицы измерения (атрибут=единица)<input id="un" placeholder="temperature=°C, humidity=%, pressure=kPa"></label>
+      <label id="minLbl" style="display:none">Минимум (HOMEd number)<input id="vmin" type="number" value="-100000" step="any"></label>
+      <label id="maxLbl" style="display:none">Максимум (HOMEd number)<input id="vmax" type="number" value="100000" step="any"></label>
+      <label id="stepLbl" style="display:none">Шаг (HOMEd number)<input id="vstep" type="number" value="1" step="any"></label>
       <label id="prstLbl" class="sw" style="display:none"><span>Сохранять состояние (не потеряется при перезагрузке)</span><input type="checkbox" id="prst" checked><i class="tk"></i></label>
+      <label id="homedLbl" class="sw" style="display:none"><span>Discovery HOMEd (проброс в HOMEd-custom)</span><input type="checkbox" id="homed"><i class="tk"></i></label>
       <label class="sw"><span>Показывать показания на странице «Сенсоры»</span><input type="checkbox" id="shw" checked><i class="tk"></i></label>
       <label class="w" id="scrLbl" style="display:none">Lua-файл с on_update (файлы на вкладке «Lua-файлы»)<select id="scr"></select></label>
     </div>
@@ -616,6 +624,12 @@ function updVis(){
   $('scrLbl').style.display=isLua?'grid':'none';
   /* «Сохранять состояние» — только у виртуальных элементов (INPUT/SWITCH) */
   $('prstLbl').style.display=isVirt?'':'none';
+  /* «Discovery HOMEd» — для всех датчиков, включая виртуальный INPUT,
+     который в HOMEd-custom пробрасывается как управляемый number */
+  $('homedLbl').style.display=(isVirt&&t!=='INPUT')?'none':'grid';
+  /* диапазон value для виртуального INPUT, пробрасываемого в HOMEd */
+  const showRange=isVirt&&t==='INPUT';
+  ['minLbl','maxLbl','stepLbl'].forEach(id=>$(id).style.display=showRange?'grid':'none');
 }
 /* Типовые атрибуты и единицы по типу датчика — подставляются в поле «Единицы измерения» */
 const DEFU={BME280:'temperature=°C, humidity=%, pressure=kPa',AHT20:'temperature=°C, humidity=%',SHT3x:'temperature=°C, humidity=%',SCD40:'co2=ppm, temperature=°C, humidity=%',SCD41:'co2=ppm, temperature=°C, humidity=%',SHT4x:'temperature=°C, humidity=%',NTC:'temperature=°C',ADC:'voltage=V, raw=ед.',DS18B20:'temperature=°C',ESP_TEMP:'temperature=°C'};
@@ -705,7 +719,7 @@ function render(){
         return '<div class="kv"><span data-u data-s="'+H(s.id)+'" data-a="'+H(a)+'" title="Клик — задать единицы измерения">'+H(a)+'</span><b>'+(chartable?num(v):H(v))+un+(es.length>1?'<button class="ord" data-top="1" data-s="'+H(s.id)+'" data-a="'+H(a)+'" title="Клик — показать атрибут первым">⇑</button>':'')+(chartable?'<button class="chart" data-s="'+H(s.id)+'" data-a="'+H(a)+'" title="График и запись истории">📈</button>':'')+'</b></div>'+(j===0&&chartable?'<canvas data-s="'+H(s.id)+'·'+H(a)+'"></canvas>':'');
       }).join('');
     }
-    return `<div class="tile${s.show===false?' off':''}${i===editI?' editing':''}"><h4><span class="nm">${H(s.id)}</span>${ctlBtn(s.id,tele)}<span class="btns"><button class="edt" data-i="${i}" title="Редактировать">✎</button><button class="del" data-i="${i}" title="Удалить">✕</button></span></h4>${meta}${body}</div>`;
+    return `<div class="tile${s.show===false?' off':''}${i===editI?' editing':''}"><h4><span class="nm">${H(s.id)}</span>${ctlBtn(s.id,tele)}<span class="btns"><button class="homed${s.homed_discovery?` on`:``}" data-homed="${i}" title="HOMEd">H</button><button class="edt" data-i="${i}" title="Редактировать">✎</button><button class="del" data-i="${i}" title="Удалить">✕</button></span></h4>${meta}${body}</div>`;
   }).join(''):'<div class="empty">📡<br>Датчики не добавлены — нажмите «＋ Добавить датчик»</div>';
   /* восстановление фокуса и набранного текста после перерисовки (loadTele каждые 2 с) */
   if(keep){
@@ -763,7 +777,7 @@ async function formSensor(){
     }
     addrV=addrFmt(an);
   }
-  const o={id,driver:drvV,type:typV,bus:$('bus').value,sda_gpio:+$('sda').value||21,scl_gpio:+$('scl').value||22,i2c_addr:addrV,poll_interval_ms:+$('int').value||5000,show:$('shw').checked};
+  const o={id,driver:drvV,type:typV,bus:$('bus').value,sda_gpio:+$('sda').value||21,scl_gpio:+$('scl').value||22,i2c_addr:addrV,poll_interval_ms:+$('int').value||5000,show:$('shw').checked,homed_discovery:$('homed').checked};
   if(GPIO_TYPES[o.type]){
     const g=Math.floor(+$('gpin').value);
     if(!(g>=0)){toast('⚠ Укажите пин GPIO');return null}
@@ -794,6 +808,13 @@ async function formSensor(){
   if(Object.keys(un).length)o.units=un;
   /* виртуальные элементы: тумблер «Сохранять состояние» (NVS) */
   if(o.driver==='virtual')o.persist=$('prst').checked;
+  /* диапазон value для виртуального INPUT, пробрасываемого в HOMEd */
+  if(o.driver==='virtual'&&o.type==='INPUT'){
+    const mn=parseFloat($('vmin').value),mx=parseFloat($('vmax').value),st=parseFloat($('vstep').value);
+    if(Number.isFinite(mn))o.min=mn;
+    if(Number.isFinite(mx))o.max=mx;
+    if(Number.isFinite(st)&&st>0)o.step=st;
+  }
   if(o.driver==='lua'){
     if(!$('scr').value){toast('⚠ Выберите Lua-файл с on_update (вкладка «Lua-файлы»)');return null}
     o.script=$('scr').value;
@@ -845,6 +866,10 @@ function startEdit(i){
   $('int').value=s.poll_interval_ms;
   $('shw').checked=s.show!==false;
   $('prst').checked=!!s.persist;
+  $('homed').checked=!!s.homed_discovery;
+  $('vmin').value=Number.isFinite(s.min)?s.min:-100000;
+  $('vmax').value=Number.isFinite(s.max)?s.max:100000;
+  $('vstep').value=Number.isFinite(s.step)&&s.step>0?s.step:1;
   const uns=s.units&&Object.keys(s.units).length?Object.entries(s.units).map(([a,u])=>a+'='+u).join(', '):'';
   $('un').value=uns;
   /* sentinel: авто-подстановка единиц по типу не должна затирать единицы датчика при его правке */
@@ -867,8 +892,8 @@ function closeForm(){$('smodal').classList.remove('on')}
 function cancelForm(){if(editI>=0)exitEdit();closeForm()}
 $('ecancel').onclick=cancelForm;
 $('sx').onclick=cancelForm;
-/* новый датчик: ID/адрес пустые, «Сохранять состояние» — по умолчанию включён */
-$('sopen').onclick=()=>{if(editI>=0)exitEdit();$('sid').value='';$('addr').value='';$('prst').checked=true;openForm();$('sid').focus()};
+/* новый датчик: ID/адрес пустые, «Сохранять состояние» — по умолчанию включён, Discovery HOMEd — выключен */
+$('sopen').onclick=()=>{if(editI>=0)exitEdit();$('sid').value='';$('addr').value='';$('prst').checked=true;$('homed').checked=false;$('vmin').value=-100000;$('vmax').value=100000;$('vstep').value=1;openForm();$('sid').focus()};
 $('smodal').onclick=e=>{if(e.target===$('smodal'))cancelForm()};
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&$('smodal').classList.contains('on'))cancelForm()});
 /* удаление карточки: POST /api/config сразу (двойной клик — подтверждение, как у скриптов) */
@@ -882,15 +907,13 @@ async function delSensor(i){
   toast('✔ Удалено');
 }
 /* --- WiFi --- */
-let wifiConnected=false,wifiSince=null;
-let mqttConnected=false,mqttSince=null;
+let wifiConnected=false,wifiUptime=0,mqttConnected=false,mqttUptime=0;
 async function wifiLoad(){wb=await api('/api/wifi')||{};$('wssid').value=wb.ssid||'';$('whost').value=wb.hostname||'SensorHUB';$('wbssid').value=wb.bssid||''}
 async function wifiStat(){
   const s=await api('/api/wifi/status');if(!s)return;
   const ok=!!s.sta_connected;
-  const wasOk=wifiConnected;wifiConnected=ok;
-  if(ok&&!wasOk)wifiSince=Math.floor(Date.now()/1000);
-  if(!ok)wifiSince=null;
+  wifiConnected=ok;
+  wifiUptime=ok?Number(s.uptime_s)||0:0;
   $('hd').classList.toggle('ok',ok);$('wd').classList.toggle('ok',ok);
   $('chip').textContent=ok?'IP '+s.ip+' · '+s.rssi+' dBm':'AP '+(s.ap_ssid||'—');
   $('wst').textContent=ok?'Подключено · IP '+s.ip+' · '+s.rssi+' dBm':'Нет сети · точка доступа '+(s.ap_ssid||'—')+(s.disconnect_reason?' ('+(s.disconnect_reason_text||s.disconnect_reason)+')':'');
@@ -926,12 +949,12 @@ $('rb').onclick=async()=>{
 /* --- MQTT --- */
 async function mqttLoad(){
   const m=await api('/api/mqtt')||{};
-  $('muri').value=m.uri||'';$('mus').value=m.username||'';$('mcid').value=m.client_id||'';$('mpf').value=m.topic_prefix||'/sensorhub';$('men').checked=!!m.enabled;
+  $('muri').value=m.uri||'';$('mus').value=m.username||'';$('mcid').value=m.client_id||'';$('mpf').value=m.topic_prefix||'/sensorhub';$('mhp').value=m.homed_prefix||'homed';$('men').checked=!!m.enabled;
 }
 $('msav').onclick=async()=>{
   const u=$('muri').value.trim();
   if(u&&!/^mqtts?:\/\//.test(u))return toast('⚠ URI должен начинаться с mqtt://');
-  const r=await POST('/api/mqtt',{uri:u,username:$('mus').value,password:$('mpa').value||'***',client_id:$('mcid').value,topic_prefix:$('mpf').value,enabled:$('men').checked});
+  const r=await POST('/api/mqtt',{uri:u,username:$('mus').value,password:$('mpa').value||'***',client_id:$('mcid').value,topic_prefix:$('mpf').value,homed_prefix:$('mhp').value.trim(),enabled:$('men').checked});
   r?toast('✔ MQTT сохранён'):toast('⚠ Ошибка сохранения MQTT');
   setTimeout(mqttStat,2000);
 };
@@ -940,9 +963,8 @@ async function mqttStat(){
   const d=$('md'),st=$('mst');
   if(!s)return;   /* устройства нет в сети — оставляем последнее известное состояние */
   const ok=!!s.connected;
-  const wasOk=mqttConnected;mqttConnected=ok;
-  if(ok&&!wasOk)mqttSince=Math.floor(Date.now()/1000);
-  if(!ok)mqttSince=null;
+  mqttConnected=ok;
+  mqttUptime=ok?Number(s.uptime_s)||0:0;
   d.classList.toggle('ok',ok);
   d.classList.toggle('warn',!!s.enabled&&!s.connected);
   st.textContent=!s.enabled?'MQTT выключен':s.connected?'Подключено к брокеру':(s.last_error?'Нет связи: '+s.last_error:'Подключение…');
@@ -954,13 +976,12 @@ async function mqttStat(){
 const upStr=s=>{s=Math.max(0,Math.floor(+s||0));return ((s/86400)|0)+'d '+String(((s%86400)/3600)|0).padStart(2,'0')+':'+String(((s%3600)/60)|0).padStart(2,'0')};
 /* Отдельная карточка «Время и uptime»: время устройства и аптаймы WiFi/MQTT */
 function timeRender(t){
-  if(t.synced){$('tdev').textContent=t.local;$('tup').textContent=upStr(t.uptime_s);}
-  else{$('tdev').textContent='—';$('tup').textContent='—';}
+  $('tdev').textContent=t.synced?t.local:'—';
+  $('tup').textContent=upStr(t.uptime_s);
 }
 function connUptimeRender(){
-  const now=Math.floor(Date.now()/1000);
-  $('twup').textContent=wifiSince?upStr(now-wifiSince):'—';
-  $('tmup').textContent=mqttSince?upStr(now-mqttSince):'—';
+  $('twup').textContent=wifiConnected?upStr(wifiUptime):'—';
+  $('tmup').textContent=mqttConnected?upStr(mqttUptime):'—';
 }
 async function tzLoad(){
   const t=await api('/api/time')||{};
@@ -1037,6 +1058,16 @@ $('tiles').onclick=e=>{
   }
   const ed=e.target.closest('.edt');
   if(ed)return startEdit(+ed.dataset.i);
+  const homed=e.target.closest('.homed');
+  if(homed){
+    const i=+homed.dataset.homed,s=cfg.sensors[i];if(!s)return;
+    s.homed_discovery=!s.homed_discovery;
+    (async()=>{
+      if(!await pushConfig()){s.homed_discovery=!s.homed_discovery;return}
+      render();toast(s.homed_discovery?'HOMEd enabled for '+s.id:'HOMEd disabled for '+s.id);
+    })();
+    return
+  }
   /* запись значения виртуального поля ввода */
   const vs=e.target.closest('.vset');
   if(vs){

@@ -22,6 +22,7 @@ struct LuaTestResult {
     bool ran = false;          // тест выполнен Lua-задачей
     bool ok = false;           // on_update() завершился без ошибки
     SensorDataMap result;
+    std::map<std::string, std::string> text_result;
     std::string error;
 };
 
@@ -36,8 +37,8 @@ void lua_runtime_unregister_script(const std::string &id);
 /* Перечитать все зарегистрированные скрипты с диска (после сохранения в web-UI) */
 esp_err_t lua_runtime_reload_all(void);
 
-/* Последний результат скрипта (для LuaSensorAdapter::readData) */
-bool lua_runtime_get_result(const std::string &id, SensorDataMap &out);
+/* Последний результат скрипта (для LuaSensorAdapter) */
+bool lua_runtime_get_result(const std::string &id, SensorDataMap &out, SensorTextDataMap &text_out);
 bool lua_runtime_status(const std::string &id, ScriptStatus &st);
 
 /* Ошибки всех скриптов: файл -> текст последней ошибки (для списка в UI) */
@@ -66,5 +67,9 @@ esp_err_t lua_runtime_set_fx(const char *name, uint32_t period_ms);
 
 /* Активен ли lua-эффект; имя (без 'fx:') записывается в name_out. */
 bool lua_runtime_fx_active(char *name_out, size_t out_len);
+
+/* Секунды с последнего вызова mqtt_publish() из Lua-скрипта.
+   -1 — публикаций ещё не было. Используется для секции "lua" в телеметрии. */
+double lua_runtime_last_pub_ago_s(void);
 
 #endif

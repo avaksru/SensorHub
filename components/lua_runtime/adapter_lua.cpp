@@ -22,7 +22,12 @@ bool LuaSensorAdapter::init(const SensorConfig &cfg) {
 bool LuaSensorAdapter::readData(SensorDataMap &outData) {
     /* Результат берём из lua_runtime: он обновляется задачей-планировщиком
        каждый раз, когда по расписанию выполняется on_update() скрипта. */
-    return lua_runtime_get_result(cfg_.id, outData);
+    return lua_runtime_get_result(cfg_.id, outData, text_data_);
+}
+
+bool LuaSensorAdapter::readTextData(SensorTextDataMap &outData) {
+    outData = text_data_;
+    return !outData.empty();
 }
 
 bool LuaSensorAdapter::isOnline() const {

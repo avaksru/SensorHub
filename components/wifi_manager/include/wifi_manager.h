@@ -3,10 +3,12 @@
 
 #include "app_config.h"
 #include "esp_err.h"
+#include <stdint.h>
 #include <string>
 
 struct WifiStatus {
     bool sta_connected = false;
+    int64_t uptime_s = 0;
     std::string ip;
     int rssi = 0;
     std::string ap_ssid = "SensorHub-AP";

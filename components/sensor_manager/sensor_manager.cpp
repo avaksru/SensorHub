@@ -14,6 +14,7 @@
 #include "adapter_ds18b20.h"
 #include "adapter_lua.h"
 #include "adapter_virtual.h"
+#include "virtual_state.h"
 #include "app_config.h"
 #include "adc_shared.h"
 #include "onewire_shared.h"
@@ -26,6 +27,8 @@
 #include "cJSON.h"
 
 #include <cstdio>
+#include <cstdlib>
+#include <cmath>
 #include <memory>
 #include <mutex>
 
@@ -92,6 +95,7 @@ bool SensorManager::reload(const SensorSystemConfig &cfg) {
     std::lock_guard<std::mutex> lock(mtx_);
     sensors_.clear();
     latest_.clear();
+    latest_text_.clear();
     last_poll_ms_.clear();          /* новый список датчиков — расписание заново */
     cfg_ = cfg;
     bus_i2c_reset();
@@ -153,12 +157,17 @@ bool SensorManager::poll(std::map<std::string, SensorDataMap> &out, bool only_du
             }
 
             SensorDataMap data;
+            SensorTextDataMap text_data;
             /* Сбой чтения не двигает расписание: кэш не трогаем, повтор — на
                следующем такте (свои повторы/диагностику ведёт сами адаптеры) */
-            if (!s->readData(data)) continue;
+            bool has_data = s->readData(data);
+            bool has_text = s->readTextData(text_data);
+            if (!has_data && !has_text) continue;
 
             out[s->id()] = data;
             latest_[s->id()] = data;
+            if (has_text && !text_data.empty()) latest_text_[s->id()] = text_data;
+            else latest_text_.erase(s->id());
             last_poll_ms_[s->id()] = now_ms;
         }
     }
@@ -168,19 +177,6 @@ bool SensorManager::poll(std::map<std::string, SensorDataMap> &out, bool only_du
         for (const auto &[sensorId, data] : out) {
             for (const auto &kv : data) {
                 s_automation->onSensorUpdate(sensorId, kv.first, AutomationValue((double)kv.second));
-            }
-            if (mqtt_manager_status().connected) {
-                cJSON *o = cJSON_CreateObject();
-                for (const auto &kv : data) cJSON_AddNumberToObject(o, kv.first.c_str(), kv.second);
-                char *str = cJSON_PrintUnformatted(o);
-                cJSON_Delete(o);
-                if (str) {
-                    MqttConfig cfg; config_store_load_mqtt(cfg);
-                    std::string host = sensor_manager_hostname();
-                    std::string topic = cfg.topic_prefix + "/fd/" + host;
-                    mqtt_manager_publish(topic, str);
-                    cJSON_free(str);
-                }
             }
         }
     }
@@ -205,6 +201,35 @@ bool SensorManager::setControl(const std::string &id, int value) {
         return true;
     }
     return false;
+}
+
+bool SensorManager::setVirtualInput(const std::string &id, const std::string &value) {
+    std::lock_guard<std::mutex> lock(mtx_);
+    const SensorConfig *cfg = nullptr;
+    for (const auto &sensor_cfg : cfg_.sensors) {
+        if (sensor_cfg.id == id && sensor_cfg.driver == "virtual" && sensor_cfg.type == "INPUT") {
+            cfg = &sensor_cfg;
+            break;
+        }
+    }
+    if (!cfg) return false;
+
+    esp_err_t err = virtual_state_set(id, value, cfg->persist);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "failed to set virtual input %s: %s", id.c_str(), esp_err_to_name(err));
+        return false;
+    }
+
+    auto &data = latest_[id];
+    data.erase("value");
+    if (!value.empty()) {
+        char *end = nullptr;
+        float numeric_value = strtof(value.c_str(), &end);
+        if (end && end != value.c_str() && *end == '\0' && std::isfinite(numeric_value))
+            data["value"] = numeric_value;
+    }
+    if (data.empty()) latest_.erase(id);
+    return true;
 }
 
 bool SensorManager::reinitOne(const std::string &id) {
@@ -233,6 +258,11 @@ bool SensorManager::reinitOne(const std::string &id) {
 std::map<std::string, SensorDataMap> SensorManager::latestReadings() const {
     std::lock_guard<std::mutex> lock(mtx_);
     return latest_;
+}
+
+std::map<std::string, SensorTextDataMap> SensorManager::latestTextReadings() const {
+    std::lock_guard<std::mutex> lock(mtx_);
+    return latest_text_;
 }
 
 std::vector<SensorConfig> SensorManager::configs() const {

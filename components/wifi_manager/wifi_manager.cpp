@@ -25,6 +25,8 @@ static const char *AP_PASSWORD = "sensorhub123";  // пустая строка =
 #define AP_STOP_GRACE_US     15000000  // окно 15 с
 static WifiConfig s_cfg;
 static volatile bool s_sta_connected = false;
+static int64_t s_sta_connected_since_us = 0;
+static portMUX_TYPE s_connection_mux = portMUX_INITIALIZER_UNLOCKED;
 static bool s_sta_connecting = false;
 static volatile bool s_applying = false;
 static volatile bool s_ap_active = false;  // AP-интерфейс поднят (нет настроек STA или fallback)
@@ -168,7 +170,10 @@ static void event_handler(void *, esp_event_base_t base, int32_t id, void *data)
         if (s_reconnect_timer) esp_timer_stop(s_reconnect_timer);
         if (s_dhcp_timer) esp_timer_start_once(s_dhcp_timer, 15000000);
     } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
+        portENTER_CRITICAL(&s_connection_mux);
         s_sta_connected = false;
+        s_sta_connected_since_us = 0;
+        portEXIT_CRITICAL(&s_connection_mux);
         s_sta_connecting = false;
         if (s_dhcp_timer) esp_timer_stop(s_dhcp_timer);
         /* STA отвалилась во время grace-окна — AP ещё нужен, закрытие отменяем */
@@ -198,7 +203,10 @@ static void event_handler(void *, esp_event_base_t base, int32_t id, void *data)
         }
     } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
         ip_event_got_ip_t *event = (ip_event_got_ip_t *)data;
+        portENTER_CRITICAL(&s_connection_mux);
+        if (!s_sta_connected) s_sta_connected_since_us = esp_timer_get_time();
         s_sta_connected = true;
+        portEXIT_CRITICAL(&s_connection_mux);
         s_sta_connecting = false;
         s_last_disconnect_reason = 0;
         s_outage_us = 0;                             // связь есть — серия неудач закрыта
@@ -214,7 +222,10 @@ static void event_handler(void *, esp_event_base_t base, int32_t id, void *data)
                      (int)(AP_STOP_GRACE_US / 1000000));
         }
     } else if (base == IP_EVENT && id == IP_EVENT_STA_LOST_IP) {
+        portENTER_CRITICAL(&s_connection_mux);
         s_sta_connected = false;
+        s_sta_connected_since_us = 0;
+        portEXIT_CRITICAL(&s_connection_mux);
         ESP_LOGW(TAG, "STA lost IP");
         ap_grace_cancel("STA потеряла IP — AP fallback остаётся");
         if (!s_applying && s_dhcp_timer) esp_timer_start_once(s_dhcp_timer, 15000000);
@@ -321,7 +332,10 @@ esp_err_t wifi_manager_apply(const WifiConfig &cfg) {
     if (cfg.ssid.empty()) {
         /* Сбросили настройки STA — прекращаем попытки и поднимаем AP, чтобы устройство осталось доступным */
         s_sta_wanted = false;
+        portENTER_CRITICAL(&s_connection_mux);
         s_sta_connected = false;
+        s_sta_connected_since_us = 0;
+        portEXIT_CRITICAL(&s_connection_mux);
         s_outage_us = 0;                      // настройки сброшены — серия неудач неактуальна
         esp_wifi_disconnect();
         vTaskDelay(pdMS_TO_TICKS(300));
@@ -364,7 +378,14 @@ esp_err_t wifi_manager_apply(const WifiConfig &cfg) {
 
 WifiStatus wifi_manager_status(void) {
     WifiStatus st;
+    int64_t connected_since_us;
+    portENTER_CRITICAL(&s_connection_mux);
     st.sta_connected = s_sta_connected;
+    connected_since_us = s_sta_connected_since_us;
+    portEXIT_CRITICAL(&s_connection_mux);
+    if (st.sta_connected) {
+        st.uptime_s = (esp_timer_get_time() - connected_since_us) / 1000000;
+    }
     st.ip = s_ip;
     st.ap_ssid = AP_SSID;
     st.last_disconnect_reason = s_last_disconnect_reason;

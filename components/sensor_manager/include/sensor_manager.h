@@ -29,6 +29,10 @@ public:
        Возвращает false, если элемент не найден или не управляемый. */
     bool setControl(const std::string &id, int value);
 
+    /* Записать значение виртуального поля ввода и сразу обновить числовой кэш,
+       если значение является числом. */
+    bool setVirtualInput(const std::string &id, const std::string &value);
+
     /* Переинициализировать один датчик по id без пересоздания всех шин
        (в отличие от reload()). Датчики, не проинициализировавшиеся при
        старте, всё равно остаются в списке и переинициализируются по
@@ -39,6 +43,7 @@ public:
 
     /* ISensorDataSource */
     std::map<std::string, SensorDataMap> latestReadings() const override;
+    std::map<std::string, SensorTextDataMap> latestTextReadings() const override;
     std::vector<SensorConfig> configs() const override;
 
     const SensorSystemConfig &config() const { return cfg_; }
@@ -51,6 +56,7 @@ private:
     std::vector<std::unique_ptr<GenericSensor>> sensors_;
     mutable std::mutex mtx_;
     mutable std::map<std::string, SensorDataMap> latest_;
+    mutable std::map<std::string, SensorTextDataMap> latest_text_;
     /* Время последнего фактического замера датчика, мс (esp_timer, монотонное) */
     mutable std::map<std::string, int64_t> last_poll_ms_;
 };

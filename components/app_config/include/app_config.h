@@ -49,6 +49,15 @@ struct SensorConfig {
     /* Отображение элемента на странице «Сенсоры» web-интерфейса. false — элемент
        продолжает опрашиваться и публиковаться в MQTT, но не показывается там. */
     bool show = true;
+    /* Проброс датчика в HOMEd-custom через MQTT Discovery.
+       Если включено, датчик будет добавлен в устройство HOMEd (ESP как одно устройство). */
+    bool homed_discovery = false;
+
+    /* Диапазон значений для виртуального поля ввода (driver="virtual", type="INPUT")
+       при пробросе в HOMEd-custom. Используется в options как min/max/step. */
+    double min = -100000.0;
+    double max = 100000.0;
+    double step = 1.0;
 };
 
 
@@ -70,6 +79,7 @@ struct MqttConfig {
     std::string password;
     std::string client_id = "esp-sensor-hub";
     std::string topic_prefix = "/sensorhub";
+    std::string homed_prefix = "homed";
     bool enabled = false;
 };
 

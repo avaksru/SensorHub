@@ -67,6 +67,10 @@ static const char *EFFECTS_DIR = STORAGE_LITTLEFS_MOUNT_POINT "/effects";
 static const int64_t QUOTA_US = 250 * 1000;
 /* Период планировщика */
 static const int64_t TICK_US = 250 * 1000;
+
+/* Время последнего mqtt_publish() из Lua-скрипта (esp_timer, мкс).
+   -1 — публикаций ещё не было. */
+static int64_t s_last_pub_us = -1;
 /* Минимальный интервал скрипта */
 static const uint32_t MIN_SCRIPT_INTERVAL_MS = 250;
 
@@ -113,6 +117,7 @@ struct ScriptCtx {
 
 struct Res {
     SensorDataMap data;
+    SensorTextDataMap text_data;
     bool has = false;
     std::string error;
     std::string file;
@@ -355,6 +360,8 @@ static int l_mqtt_publish(lua_State *L) {
         lua_pushstring(L, esp_err_to_name(e));
         return 2;
     }
+    /* Запоминаем время успешной публикации для телеметрии "lua.last_pub_ago_s" */
+    s_last_pub_us = esp_timer_get_time();
     lua_pushboolean(L, 1);
     return 1;
 }
@@ -1338,29 +1345,57 @@ static void watchdog_hook(lua_State *L, lua_Debug *ar) {
 /* Пересоздаёт _G.sensors: физические датчики + результаты lua-скриптов.
    Вызывать раз в тик перед исполнением due-скриптов. */
 static void push_sensors_table(void) {
-    auto put = [](const std::string &id, const SensorDataMap &m) {
+    auto put = [](const std::string &id, const SensorDataMap *numbers,
+                  const SensorTextDataMap *strings) {
         lua_pushlstring(s_L, id.c_str(), id.size());
-        lua_createtable(s_L, 0, (int)m.size());
-        for (auto &kv : m) {
-            lua_pushlstring(s_L, kv.first.c_str(), kv.first.size());
-            lua_pushnumber(s_L, kv.second);
-            lua_rawset(s_L, -3);
+        lua_createtable(s_L, 0, (int)((numbers ? numbers->size() : 0) +
+                                      (strings ? strings->size() : 0)));
+        if (numbers) {
+            for (const auto &kv : *numbers) {
+                lua_pushlstring(s_L, kv.first.c_str(), kv.first.size());
+                lua_pushnumber(s_L, kv.second);
+                lua_rawset(s_L, -3);
+            }
+        }
+        if (strings) {
+            for (const auto &kv : *strings) {
+                lua_pushlstring(s_L, kv.first.c_str(), kv.first.size());
+                lua_pushlstring(s_L, kv.second.c_str(), kv.second.size());
+                lua_rawset(s_L, -3);
+            }
         }
         lua_rawset(s_L, -3);
     };
     lua_newtable(s_L);
-    if (s_src) for (auto &kv : s_src->latestReadings()) put(kv.first, kv.second);
+    if (s_src) {
+        const auto readings = s_src->latestReadings();
+        const auto text_readings = s_src->latestTextReadings();
+        for (const auto &kv : readings) {
+            auto text = text_readings.find(kv.first);
+            put(kv.first, &kv.second, text == text_readings.end() ? nullptr : &text->second);
+        }
+        for (const auto &kv : text_readings) {
+            if (readings.find(kv.first) == readings.end()) put(kv.first, nullptr, &kv.second);
+        }
+    }
     {
         std::lock_guard<std::mutex> l(s_res_mtx);
-        for (auto &kv : s_results) if (kv.second.has) put(kv.first, kv.second.data);
+        for (const auto &kv : s_results)
+            if (kv.second.has) put(kv.first, &kv.second.data, &kv.second.text_data);
     }
     lua_setglobal(s_L, "sensors");
 }
 
-/* Возвращаемое значение on_update() -> SensorDataMap */
-static bool parse_result(lua_State *L, SensorDataMap &out) {
-    if (lua_isnumber(L, -1)) {
+/* Числовые и строковые поля результата on_update() сохраняются отдельно. */
+static bool parse_result(lua_State *L, SensorDataMap &out, SensorTextDataMap &text_out) {
+    if (lua_type(L, -1) == LUA_TNUMBER) {
         out["value"] = (float)lua_tonumber(L, -1);
+        return true;
+    }
+    if (lua_type(L, -1) == LUA_TSTRING) {
+        size_t len = 0;
+        const char *value = lua_tolstring(L, -1, &len);
+        text_out["value"] = std::string(value, len);
         return true;
     }
     if (!lua_istable(L, -1)) return false;
@@ -1368,12 +1403,19 @@ static bool parse_result(lua_State *L, SensorDataMap &out) {
     lua_pushnil(L);
     while (lua_next(L, -2) != 0) {
         if (lua_type(L, -2) == LUA_TSTRING) {
-            std::string key = lua_tostring(L, -2);
-            if (lua_isnumber(L, -1)) {
+            size_t key_len = 0;
+            const char *key_data = lua_tolstring(L, -2, &key_len);
+            std::string key(key_data, key_len);
+            if (lua_type(L, -1) == LUA_TNUMBER) {
                 out[key] = (float)lua_tonumber(L, -1);
                 got = true;
             } else if (lua_isboolean(L, -1)) {
                 out[key] = lua_toboolean(L, -1) ? 1.0f : 0.0f;
+                got = true;
+            } else if (lua_type(L, -1) == LUA_TSTRING) {
+                size_t value_len = 0;
+                const char *value = lua_tolstring(L, -1, &value_len);
+                text_out[key] = std::string(value, value_len);
                 got = true;
             }
         }
@@ -1386,6 +1428,7 @@ struct RunOut {
     bool has = false;
     std::string error;
     SensorDataMap data;
+    SensorTextDataMap text_data;
 };
 
 /* Выполнить on_update() скрипта с данным id окружения */
@@ -1411,7 +1454,7 @@ static RunOut run_script(const std::string &id) {
     }
     s_quota_end_us = esp_timer_get_time() + QUOTA_US;
     if (lua_pcall(s_L, 0, 1, 0) == LUA_OK) {
-        out.has = parse_result(s_L, out.data);
+        out.has = parse_result(s_L, out.data, out.text_data);
     } else {
         const char *e = lua_tostring(s_L, -1);
         out.error = e ? e : "ошибка выполнения";
@@ -1445,6 +1488,7 @@ static void run_due(uint32_t now_ms) {
             if (r.has) {
                 d.has = true;
                 d.data = r.data;
+                d.text_data = r.text_data;
                 d.error.clear();
                 sc.error.clear();
             } else if (!r.error.empty()) {
@@ -1538,7 +1582,7 @@ static void do_test(const std::string &file) {
             std::lock_guard<std::mutex> l(s_res_mtx);
             Res &d = s_results[found->id];
             d.file = found->file;
-            if (r.has) { d.has = true; d.data = r.data; d.error.clear(); }
+            if (r.has) { d.has = true; d.data = r.data; d.text_data = r.text_data; d.error.clear(); }
             else if (!r.error.empty()) d.error = r.error;
         }
     } else {
@@ -1560,6 +1604,7 @@ static void do_test(const std::string &file) {
     res.ran = true;
     res.ok = r.error.empty();
     res.result = r.data;
+    res.text_result = r.text_data;
     res.error = r.error;
     std::lock_guard<std::mutex> l(s_test_mtx);
     s_test = res;
@@ -1710,11 +1755,16 @@ esp_err_t lua_runtime_reload_all(void) {
     return ESP_OK;
 }
 
-bool lua_runtime_get_result(const std::string &id, SensorDataMap &out) {
+bool lua_runtime_get_result(const std::string &id, SensorDataMap &out, SensorTextDataMap &text_out) {
     std::lock_guard<std::mutex> l(s_res_mtx);
     auto it = s_results.find(id);
-    if (it == s_results.end() || !it->second.has) return false;
+    if (it == s_results.end() || !it->second.has) {
+        out.clear();
+        text_out.clear();
+        return false;
+    }
     out = it->second.data;
+    text_out = it->second.text_data;
     return true;
 }
 
@@ -1806,4 +1856,11 @@ void lua_runtime_test_script(const std::string &file, LuaTestResult &out) {
         out.error = "тест не завершился за 3 с";
     }
     vEventGroupDelete(ev);
+}
+
+/* Секунды с последнего mqtt_publish() из Lua-скрипта.
+   -1 — публикаций ещё не было. */
+double lua_runtime_last_pub_ago_s(void) {
+    if (s_last_pub_us < 0) return -1.0;
+    return (double)(esp_timer_get_time() - s_last_pub_us) / 1000000.0;
 }

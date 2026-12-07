@@ -4,11 +4,13 @@
 #include "app_config.h"
 #include "esp_err.h"
 #include <functional>
+#include <stdint.h>
 #include <string>
 
 struct MqttStatus {
     bool enabled = false;
     bool connected = false;
+    int64_t uptime_s = 0;
     std::string last_error;
 };
 

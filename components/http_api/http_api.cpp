@@ -3,6 +3,7 @@
 #include "bus_i2c.h"
 #include "config_store.h"
 #include "data_recorder.h"
+#include "homed_discovery.h"
 #include "esp_check.h"
 #include "esp_crt_bundle.h"
 #include "esp_event.h"
@@ -320,6 +321,7 @@ static esp_err_t wifi_status_handler(httpd_req_t *req) {
     cJSON_AddStringToObject(o, "ip", st.ip.c_str());
     cJSON_AddStringToObject(o, "ap_ssid", st.ap_ssid.c_str());
     cJSON_AddNumberToObject(o, "rssi", st.rssi);
+    cJSON_AddNumberToObject(o, "uptime_s", (double)st.uptime_s);
 cJSON_AddNumberToObject(o, "disconnect_reason", st.last_disconnect_reason);
 cJSON_AddStringToObject(o, "disconnect_reason_text", st.last_disconnect_reason_text.c_str());
     char *str = cJSON_PrintUnformatted(o);
@@ -429,6 +431,7 @@ static esp_err_t mqtt_status_handler(httpd_req_t *req) {
     cJSON *o = cJSON_CreateObject();
     cJSON_AddBoolToObject(o, "enabled", st.enabled);
     cJSON_AddBoolToObject(o, "connected", st.connected);
+    cJSON_AddNumberToObject(o, "uptime_s", (double)st.uptime_s);
     cJSON_AddStringToObject(o, "last_error", st.last_error.c_str());
     char *str = cJSON_PrintUnformatted(o);
     httpd_resp_set_type(req, "application/json");
@@ -441,12 +444,27 @@ static esp_err_t mqtt_status_handler(httpd_req_t *req) {
 static esp_err_t telemetry_handler(httpd_req_t *req) {
     if (!s_manager) return httpd_resp_send_500(req);
     auto readings = s_manager->latestReadings();
+    auto text_readings = s_manager->latestTextReadings();
     cJSON *root = cJSON_CreateObject();
     for (auto &[sensorId, data] : readings) {
         cJSON *o = cJSON_CreateObject();
         for (auto &[k, v] : data) cJSON_AddNumberToObject(o, k.c_str(), v);
+        auto text = text_readings.find(sensorId);
+        if (text != text_readings.end())
+            for (const auto &[k, v] : text->second) cJSON_AddStringToObject(o, k.c_str(), v.c_str());
         cJSON_AddItemToObject(root, sensorId.c_str(), o);
     }
+    for (const auto &[sensorId, data] : text_readings) {
+        if (readings.find(sensorId) != readings.end()) continue;
+        cJSON *o = cJSON_CreateObject();
+        for (const auto &[k, v] : data) cJSON_AddStringToObject(o, k.c_str(), v.c_str());
+        cJSON_AddItemToObject(root, sensorId.c_str(), o);
+    }
+    /* Секция "lua": время (с) с последней публикации в MQTT из Lua-скрипта.
+       -1 — публикаций ещё не было. */
+    cJSON *o_lua = cJSON_CreateObject();
+    cJSON_AddNumberToObject(o_lua, "last_pub_ago_s", lua_runtime_last_pub_ago_s());
+    cJSON_AddItemToObject(root, "lua", o_lua);
     char *str = cJSON_PrintUnformatted(root);
     httpd_resp_set_type(req, "application/json");
     esp_err_t r = httpd_resp_send(req, str, strlen(str));
@@ -1203,6 +1221,7 @@ static esp_err_t scripts_test_handler(httpd_req_t *req) {
     cJSON_AddBoolToObject(o, "ran", lr.ran);
     cJSON *res = cJSON_AddObjectToObject(o, "result");
     for (auto &kv : lr.result) cJSON_AddNumberToObject(res, kv.first.c_str(), kv.second);
+    for (auto &kv : lr.text_result) cJSON_AddStringToObject(res, kv.first.c_str(), kv.second.c_str());
     cJSON_AddStringToObject(o, "error", lr.error.c_str());
     cJSON *logs = cJSON_AddArrayToObject(o, "logs");
     for (auto &l : lua_runtime_recent_logs(15)) cJSON_AddItemToArray(logs, cJSON_CreateString(l.c_str()));
@@ -1945,6 +1964,7 @@ static esp_err_t config_post_handler(httpd_req_t *req) {
         return ESP_FAIL;
     }
     if (s_manager) s_manager->reload(cfg);
+    homed_discovery_request_layout_republish();
     httpd_resp_set_type(req, "application/json");
     return httpd_resp_sendstr(req, "{\"status\":\"ok\"}");
 }

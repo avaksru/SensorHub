@@ -1,6 +1,7 @@
 #include "app_config.h"
 #include "config_store.h"
 #include "data_recorder.h"
+#include "homed_discovery.h"
 #include "http_api.h"
 #include "local_automation.h"
 #include "lua_runtime.h"
@@ -88,9 +89,6 @@ extern "C" void app_main(void)
             return AutomationValue();
         }
     );
-    mqtt_manager_set_message_callback([] (const std::string &topic, const std::string &payload) {
-        automation.onMqttMessage(topic, payload);
-    });
     sensor_manager_set_automation(&automation);
     http_api_set_automation(&automation);
 
@@ -98,6 +96,19 @@ extern "C" void app_main(void)
 
     ESP_ERROR_CHECK(wifi_manager_init());
     if (mqtt_manager_init() != ESP_OK) ESP_LOGW(TAG, "MQTT is disabled or failed to start");
+
+    /* HOMEd Discovery: публикация устройства и сенсоров в HOMEd-custom. */
+    homed_discovery_init(&manager);
+    homed_discovery_set_control_callback([](const std::string &id, int value) {
+        return manager.setControl(id, value);
+    });
+    homed_discovery_set_virtual_input_callback([](const std::string &id, const std::string &value) {
+        return manager.setVirtualInput(id, value);
+    });
+    mqtt_manager_set_message_callback([] (const std::string &topic, const std::string &payload) {
+        automation.onMqttMessage(topic, payload);
+        homed_discovery_handle_mqtt(topic, payload);
+    });
 
     sensor_manager_start_polling(&manager);
     automation.onStartup();

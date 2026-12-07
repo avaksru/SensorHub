@@ -6,6 +6,7 @@
 #include "esp_netif.h"
 #include "esp_timer.h"
 #include "esp_wifi.h"
+#include "freertos/FreeRTOS.h"
 #include "mqtt_client.h"
 #include <cstdio>
 #include <cstring>
@@ -17,6 +18,8 @@ static MqttConfig s_cfg;
 static esp_mqtt_client_handle_t s_client = nullptr;
 static volatile bool s_connected = false;
 static volatile int64_t s_last_transition_us = 0;
+static int64_t s_connected_since_us = 0;
+static portMUX_TYPE s_connection_mux = portMUX_INITIALIZER_UNLOCKED;
 static char s_reason[64] = "";
 static esp_timer_handle_t s_watchdog = nullptr;
 static volatile bool s_net_up = false;    /* STA получила IP — брокеру есть куда соединяться */
@@ -45,13 +48,19 @@ static void event_handler(void *, esp_event_base_t, int32_t event_id, void *even
     auto *event = (esp_mqtt_event_handle_t)event_data;
     switch (event_id) {
         case MQTT_EVENT_CONNECTED:
+            portENTER_CRITICAL(&s_connection_mux);
+            if (!s_connected) s_connected_since_us = esp_timer_get_time();
             s_connected = true;
+            portEXIT_CRITICAL(&s_connection_mux);
             s_reason[0] = '\0';
             s_last_transition_us = esp_timer_get_time();
             ESP_LOGI(TAG, "MQTT connected");
             break;
         case MQTT_EVENT_DISCONNECTED:
+            portENTER_CRITICAL(&s_connection_mux);
             s_connected = false;
+            s_connected_since_us = 0;
+            portEXIT_CRITICAL(&s_connection_mux);
             s_last_transition_us = esp_timer_get_time();
             ESP_LOGW(TAG, "MQTT disconnected");
             break;
@@ -169,6 +178,11 @@ esp_err_t mqtt_manager_init(void) {
         ESP_LOGW(TAG, "MQTT disabled: invalid URI %s", s_cfg.uri.c_str());
         return ESP_ERR_INVALID_ARG;
     }
+    /* LWT: при нештатном отключении HOMEd увидит offline на state-топике устройства */
+    std::string lwt_prefix = s_cfg.topic_prefix;
+    if (!lwt_prefix.empty() && lwt_prefix.back() == '/') lwt_prefix.pop_back();
+    std::string lwt_topic = lwt_prefix + "/device/custom/" + s_cfg.client_id;
+
     esp_mqtt_client_config_t c = {};
     c.broker.address.uri = s_cfg.uri.c_str();
     c.credentials.username = s_cfg.username.c_str();
@@ -176,6 +190,11 @@ esp_err_t mqtt_manager_init(void) {
     c.credentials.client_id = s_cfg.client_id.c_str();
     c.session.keepalive = 30;              /* быстрее обнаруживаем "мёртвую" связь */
     c.network.reconnect_timeout_ms = 5000; /* esp-mqtt сам ретраит каждые 5 с */
+    c.session.last_will.topic = lwt_topic.c_str();
+    c.session.last_will.msg = "{\"status\":\"offline\"}";
+    c.session.last_will.msg_len = strlen(c.session.last_will.msg);
+    c.session.last_will.qos = 1;
+    c.session.last_will.retain = 1;
     s_client = esp_mqtt_client_init(&c);
     if (!s_client) {
         ESP_LOGE(TAG, "failed to init mqtt client");
@@ -193,7 +212,10 @@ esp_err_t mqtt_manager_apply(const MqttConfig &cfg) {
     s_cfg = cfg;
     /* Client ID всегда = MAC устройства (то, что пришло из web-интерфейса, игнорируем) */
     s_cfg.client_id = mqtt_manager_effective_client_id();
+    portENTER_CRITICAL(&s_connection_mux);
     s_connected = false;
+    s_connected_since_us = 0;
+    portEXIT_CRITICAL(&s_connection_mux);
     s_started = false;
     s_reason[0] = '\0';
     if (!s_net_up) strcpy(s_reason, "нет сети Wi-Fi");
@@ -209,6 +231,11 @@ esp_err_t mqtt_manager_apply(const MqttConfig &cfg) {
         ESP_LOGW(TAG, "MQTT disabled: invalid URI %s", cfg.uri.c_str());
         return ESP_ERR_INVALID_ARG;
     }
+    /* LWT: при нештатном отключении HOMEd увидит offline на state-топике устройства */
+    std::string lwt_prefix = cfg.topic_prefix;
+    if (!lwt_prefix.empty() && lwt_prefix.back() == '/') lwt_prefix.pop_back();
+    std::string lwt_topic = lwt_prefix + "/device/custom/" + s_cfg.client_id;
+
     esp_mqtt_client_config_t c = {};
     c.broker.address.uri = cfg.uri.c_str();
     c.credentials.username = cfg.username.c_str();
@@ -216,6 +243,11 @@ esp_err_t mqtt_manager_apply(const MqttConfig &cfg) {
     c.credentials.client_id = s_cfg.client_id.c_str();
     c.session.keepalive = 30;              /* быстрее обнаруживаем "мёртвую" связь */
     c.network.reconnect_timeout_ms = 5000; /* esp-mqtt сам ретраит каждые 5 с */
+    c.session.last_will.topic = lwt_topic.c_str();
+    c.session.last_will.msg = "{\"status\":\"offline\"}";
+    c.session.last_will.msg_len = strlen(c.session.last_will.msg);
+    c.session.last_will.qos = 1;
+    c.session.last_will.retain = 1;
     s_client = esp_mqtt_client_init(&c);
     if (!s_client) {
         ESP_LOGE(TAG, "failed to init mqtt client");
@@ -252,7 +284,14 @@ const MqttConfig &mqtt_manager_config(void) {
 MqttStatus mqtt_manager_status(void) {
     MqttStatus st;
     st.enabled = s_cfg.enabled;
+    int64_t connected_since_us;
+    portENTER_CRITICAL(&s_connection_mux);
     st.connected = s_connected;
+    connected_since_us = s_connected_since_us;
+    portEXIT_CRITICAL(&s_connection_mux);
+    if (st.connected) {
+        st.uptime_s = (esp_timer_get_time() - connected_since_us) / 1000000;
+    }
     st.last_error = s_reason;
     return st;
 }

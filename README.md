@@ -1,42 +1,42 @@
 # SensorHub
 
-Русская версия: [README_RU.md](README_RU.md)
+Английская версия: [README.md](README.md)
 
-SensorHub is a compact device that monitors your home environment — temperature, humidity, air quality and more — and displays the readings on a single web page. No additional software or account is required.
+SensorHub — компактный прибор, который следит за домашней обстановкой — температурой, влажностью, качеством воздуха и др. — и отображает показания на одной веб-странице. Установка дополнительных программ и создание учётной записи не требуются.
 
-## Main features
+## Основные возможности
 
-- Reads the connected sensors and displays the readings in real time.
-- Switches lights and outlets; accepts commands from buttons.
-- Provides animated effects for LED lighting (fire, rainbow and others).
-- Sends the readings to a smart home system (e.g., **Home Assistant**).
-- Retains all settings even after a power outage.
+- Считывает показатели подключённых датчиков и отображает их в реальном времени.
+- Управляет освещением и розетками; принимает команды от кнопок.
+- Создаёт анимированные эффекты светодиодной подсветки (огонь, радуга и др.).
+- Передаёт показания в систему умного дома (например, в **Home Assistant**).
+- Сохраняет все настройки даже при отключении электропитания.
 
-## Initial setup — 3 steps
+## Первое подключение — 3 шага
 
-1. Connect the device to a power outlet and join the Wi-Fi network **SensorHub-AP** (password: **sensorhub123**).
-2. Open **http://192.168.4.1** in your browser.
-3. On the **Connection** page, select your home Wi-Fi network and enter its password. The device will save the settings automatically.
+1. Включите прибор в розетку и подключитесь к Wi-Fi сети **SensorHub-AP** (пароль: **sensorhub123**).
+2. Откройте в браузере адрес **http://192.168.4.1**.
+3. На странице **Подключение** выберите домашнюю Wi-Fi сеть и введите её пароль. Прибор автоматически сохранит настройки.
 
-From then on, the device is accessed at a fixed address; the page will display it before the switchover, so please write it down.
+В дальнейшем прибор доступен по постоянному адресу — страница покажет его перед переключением сети. Запишите этот адрес.
 
-## Web interface — 4 tabs
+## Веб-интерфейс — 4 раздела
 
-- **Sensors** — live readings; sensors can be added, renamed or removed.
-- **Scripts** — simple automation for LED effects and custom readings.
-- **Connection** — Wi-Fi and smart home settings.
-- **System** — one-click updates, settings backup and device status.
+- **Датчики** — текущие показатели; добавление, переименование и удаление датчиков.
+- **Скрипты** — простая автоматизация для эффектов подсветки и пользовательских показаний.
+- **Подключение** — настройки Wi-Fi и умного дома.
+- **Система** — обновление в один клик, резервная копия настроек и состояние прибора.
 
-## Notes
+## Примечания
 
-- If the Wi-Fi password is entered incorrectly, the device will start its own access point **SensorHub-AP** again, and the setup can be repeated.
-- **Backup** (on the Sensors tab) saves all settings into a single file. A copy should be kept before making significant changes.
-- Current firmware files are published on the [Releases](releases) page of this project.
+- Если пароль Wi-Fi был введён с ошибкой, прибор снова включит собственную сеть **SensorHub-AP**, и настройку можно повторить.
+- **Резервная копия** (вкладка «Датчики») сохраняет все настройки в один файл. Рекомендуется сохранить её перед серьёзными изменениями.
+- Актуальные файлы обновления публикуются на странице [Releases](releases) данного проекта.
 
-## Hardware
+## Аппаратная часть
 
-The device is built on an ESP32 board. The complete source code is available in this repository.
+Прибор построен на плате ESP32. Полный исходный код доступен в этом репозитории.
 
-## Wiki
+## Вики
 
-Detailed documentation is available in the project wiki: [SensorHub Wiki](https://github.com/avaksru/SensorHub/wiki)
+Подробная документация доступна в вики проекта: [Вики SensorHub](https://github.com/avaksru/SensorHub/wiki/RU-Home)
