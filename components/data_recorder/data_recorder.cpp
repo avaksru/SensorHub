@@ -4,6 +4,7 @@
 #include "esp_log.h"
 #include "esp_check.h"
 #include "esp_timer.h"
+#include "esp_heap_caps.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
@@ -35,6 +36,8 @@ static const char *RECORDER_DIR = STORAGE_LITTLEFS_MOUNT_POINT "/recorder";
 #define FS_PRESSURE_WARN_PCT     75
 #define FS_PRESSURE_CRITICAL_PCT 90
 #define MAX_TOTAL_PENDING_POINTS 1000
+#define MAX_PENDING_PER_KEY      240
+#define RECORDER_HEAP_MARGIN     1024
 
 #define RAW_FILE_MAGIC    0x52415721
 #define RAW_FILE_VERSION  1
@@ -79,6 +82,11 @@ struct CachedRawPoint {
     bool loaded = false;
     bool has_point = false;
 };
+
+static bool recorder_heap_check(size_t needed_bytes) {
+    size_t largest = heap_caps_get_largest_free_block(MALLOC_CAP_8BIT);
+    return largest >= needed_bytes + RECORDER_HEAP_MARGIN;
+}
 
 static std::string safe_filename(const std::string &sensor, const std::string &attr, const char *suffix) {
     auto sanitize = [](const std::string &s) {
@@ -292,15 +300,33 @@ static esp_err_t read_raw_points(const std::string &sensor, const std::string &a
     if (!f) return ESP_FAIL;
     RawFileHeader hdr;
     if (read_header(f, &hdr) != ESP_OK) { fclose(f); return ESP_FAIL; }
-    out.reserve(hdr.count);
     if (hdr.count == 0) { fclose(f); return ESP_OK; }
+    if (!recorder_heap_check((size_t)hdr.count * sizeof(RecorderRawPoint))) {
+        fclose(f);
+        ESP_LOGW(TAG, "not enough heap to read raw points for %s.%s (%u bytes)",
+                 sensor.c_str(), attr.c_str(), (unsigned)(hdr.count * sizeof(RecorderRawPoint)));
+        return ESP_ERR_NO_MEM;
+    }
+    try {
+        out.reserve(hdr.count);
+    } catch (const std::bad_alloc &) {
+        fclose(f);
+        return ESP_ERR_NO_MEM;
+    }
     uint32_t start_idx = (hdr.head + hdr.max_points - hdr.count) % hdr.max_points;
     for (uint32_t i = 0; i < hdr.count; i++) {
         uint32_t idx = (start_idx + i) % hdr.max_points;
         long offset = (long)sizeof(hdr) + (long)idx * (long)sizeof(RecorderRawPoint);
         fseek(f, offset, SEEK_SET);
         RecorderRawPoint pt;
-        if (fread(&pt, sizeof(pt), 1, f) == 1) out.push_back(pt);
+        if (fread(&pt, sizeof(pt), 1, f) == 1) {
+            try {
+                out.push_back(pt);
+            } catch (const std::bad_alloc &) {
+                fclose(f);
+                return ESP_ERR_NO_MEM;
+            }
+        }
     }
     fclose(f);
     return ESP_OK;
@@ -314,15 +340,31 @@ static esp_err_t read_hour_points(const std::string &sensor, const std::string &
     if (!f) return ESP_FAIL;
     HourFileHeader hdr;
     if (read_header(f, &hdr) != ESP_OK) { fclose(f); return ESP_FAIL; }
-    out.reserve(hdr.count);
     if (hdr.count == 0) { fclose(f); return ESP_OK; }
+    if (!recorder_heap_check((size_t)hdr.count * sizeof(RecorderHourPoint))) {
+        fclose(f);
+        return ESP_ERR_NO_MEM;
+    }
+    try {
+        out.reserve(hdr.count);
+    } catch (const std::bad_alloc &) {
+        fclose(f);
+        return ESP_ERR_NO_MEM;
+    }
     uint32_t start_idx = (hdr.head + hdr.max_points - hdr.count) % hdr.max_points;
     for (uint32_t i = 0; i < hdr.count; i++) {
         uint32_t idx = (start_idx + i) % hdr.max_points;
         long offset = (long)sizeof(hdr) + (long)idx * (long)sizeof(RecorderHourPoint);
         fseek(f, offset, SEEK_SET);
         RecorderHourPoint pt;
-        if (fread(&pt, sizeof(pt), 1, f) == 1) out.push_back(pt);
+        if (fread(&pt, sizeof(pt), 1, f) == 1) {
+            try {
+                out.push_back(pt);
+            } catch (const std::bad_alloc &) {
+                fclose(f);
+                return ESP_ERR_NO_MEM;
+            }
+        }
     }
     fclose(f);
     return ESP_OK;
@@ -526,23 +568,32 @@ esp_err_t data_recorder_get_raw(const std::string &sensor, const std::string &at
     if (read_raw_points(sensor, attr, all) != ESP_OK) return ESP_FAIL;
     uint32_t t_end = end ? end : UINT32_MAX;
     size_t matched = 0;
-    if (limit) out.reserve(std::min((size_t)limit, all.size()));
-    for (const auto &pt : all) {
-        if (start && pt.timestamp < start) continue;
-        if (pt.timestamp > t_end) continue;
-        if (matched++ < offset) continue;
-        if (limit && out.size() >= limit) break;
-        out.push_back(pt);
+    size_t expected_out = limit ? std::min((size_t)limit, all.size() + s_pending_raw_points.size()) : all.size();
+    if (limit && !recorder_heap_check(expected_out * sizeof(RecorderRawPoint))) {
+        return ESP_ERR_NO_MEM;
     }
-    auto pending = s_pending_raw_points.find(std::make_pair(sensor, attr));
-    if (pending != s_pending_raw_points.end() && (!limit || out.size() < limit)) {
-        for (const auto &pt : pending->second) {
+    try {
+        if (limit) out.reserve(std::min((size_t)limit, all.size()));
+        for (const auto &pt : all) {
             if (start && pt.timestamp < start) continue;
             if (pt.timestamp > t_end) continue;
             if (matched++ < offset) continue;
             if (limit && out.size() >= limit) break;
             out.push_back(pt);
         }
+        auto pending = s_pending_raw_points.find(std::make_pair(sensor, attr));
+        if (pending != s_pending_raw_points.end() && (!limit || out.size() < limit)) {
+            for (const auto &pt : pending->second) {
+                if (start && pt.timestamp < start) continue;
+                if (pt.timestamp > t_end) continue;
+                if (matched++ < offset) continue;
+                if (limit && out.size() >= limit) break;
+                out.push_back(pt);
+            }
+        }
+    } catch (const std::bad_alloc &) {
+        out.clear();
+        return ESP_ERR_NO_MEM;
     }
     return ESP_OK;
 }
@@ -669,47 +720,68 @@ static esp_err_t shrink_hour_file(const std::string &sensor, const std::string &
     return ESP_OK;
 }
 
+static void aggregate_raw_points_in_range(const std::vector<RecorderRawPoint> &pts,
+                                          uint32_t previous_hour, uint32_t current_hour,
+                                          double &sum, float &minv, float &maxv, uint16_t &count) {
+    for (const auto &pt : pts) {
+        if (pt.timestamp <= previous_hour || pt.timestamp > current_hour) continue;
+        if (!std::isfinite(pt.value)) continue;
+        if (count == 0) minv = maxv = pt.value;
+        else { if (pt.value < minv) minv = pt.value; if (pt.value > maxv) maxv = pt.value; }
+        sum += pt.value;
+        if (count < UINT16_MAX) count++;
+    }
+}
+
 esp_err_t data_recorder_run_hour_aggregation(void) {
     uint32_t now = now_seconds();
     uint32_t current_hour = hour_floor(now);
     uint32_t previous_hour = current_hour - HOUR_AGGREGATION_CHECK_S;
     std::vector<RecorderItem> items;
     data_recorder_get_config(items);
+
     for (const auto &it : items) {
         if (!it.enabled) continue;
-        std::vector<RecorderRawPoint> pts;
-        {
-            std::lock_guard<std::mutex> lock(s_mtx);
-            if (read_raw_points(it.sensor, it.attr, pts) != ESP_OK) continue;
-            auto pending = s_pending_raw_points.find(std::make_pair(it.sensor, it.attr));
-            if (pending != s_pending_raw_points.end()) {
-                pts.insert(pts.end(), pending->second.begin(), pending->second.end());
-            }
-        }
-        if (pts.empty()) continue;
         double sum = 0;
         float minv = 0, maxv = 0;
         uint16_t count = 0;
-        for (const auto &pt : pts) {
-            if (pt.timestamp <= previous_hour || pt.timestamp > current_hour) continue;
-            if (!std::isfinite(pt.value)) continue;
-            if (count == 0) minv = maxv = pt.value;
-            else { if (pt.value < minv) minv = pt.value; if (pt.value > maxv) maxv = pt.value; }
-            sum += pt.value;
-            count++;
+        bool has_data = false;
+
+        try {
+            std::vector<RecorderRawPoint> pts;
+            {
+                std::lock_guard<std::mutex> lock(s_mtx);
+                if (read_raw_points(it.sensor, it.attr, pts) != ESP_OK) continue;
+                aggregate_raw_points_in_range(pts, previous_hour, current_hour, sum, minv, maxv, count);
+                auto pending = s_pending_raw_points.find(std::make_pair(it.sensor, it.attr));
+                if (pending != s_pending_raw_points.end()) {
+                    aggregate_raw_points_in_range(pending->second, previous_hour, current_hour,
+                                                  sum, minv, maxv, count);
+                }
+            }
+            has_data = count > 0;
+        } catch (const std::bad_alloc &) {
+            ESP_LOGW(TAG, "hour aggregation failed for %s.%s: out of memory", it.sensor.c_str(), it.attr.c_str());
+            continue;
         }
-        if (count == 0) {
-            RecorderHourPoint last_h;
-            RecorderRawPoint last_r;
-            if (last_hour_point(it.sensor, it.attr, last_h) && last_h.timestamp == previous_hour) continue;
-            if (last_raw_point(it.sensor, it.attr, last_r)) {
-                RecorderHourPoint pt = { previous_hour, last_r.value, last_r.value, last_r.value, 0, 0 };
-                append_hour_point(it.sensor, it.attr, pt);
+
+        if (has_data) {
+            RecorderHourPoint pt = { previous_hour, (float)(sum / count), minv, maxv, count, 0 };
+            if (append_hour_point(it.sensor, it.attr, pt) != ESP_OK) {
+                ESP_LOGW(TAG, "failed to append hour point for %s.%s", it.sensor.c_str(), it.attr.c_str());
             }
             continue;
         }
-        RecorderHourPoint pt = { previous_hour, (float)(sum / count), minv, maxv, count, 0 };
-        append_hour_point(it.sensor, it.attr, pt);
+
+        RecorderHourPoint last_h;
+        RecorderRawPoint last_r;
+        if (last_hour_point(it.sensor, it.attr, last_h) && last_h.timestamp == previous_hour) continue;
+        if (last_raw_point(it.sensor, it.attr, last_r)) {
+            RecorderHourPoint pt = { previous_hour, last_r.value, last_r.value, last_r.value, 0, 0 };
+            if (append_hour_point(it.sensor, it.attr, pt) != ESP_OK) {
+                ESP_LOGW(TAG, "failed to append fallback hour point for %s.%s", it.sensor.c_str(), it.attr.c_str());
+            }
+        }
     }
     return ESP_OK;
 }
@@ -775,10 +847,11 @@ static void recorder_loop_task(void *arg) {
         vTaskDelay(pdMS_TO_TICKS(RECORDER_LOOP_MS));
         if (!s_manager) continue;
 
-        uint32_t now = now_seconds();
-        auto readings = s_manager->latestReadings();
+        try {
+            uint32_t now = now_seconds();
+            auto readings = s_manager->latestReadings();
 
-        {
+            {
             std::lock_guard<std::mutex> lock(s_mtx);
             if (!cache_initialized || cache_generation != s_items_generation) {
                 last_points.clear();
@@ -814,7 +887,8 @@ static void recorder_loop_task(void *arg) {
 
                 RecorderRawPoint pt = { now, value };
                 auto &pending = s_pending_raw_points[std::make_pair(it.sensor, it.attr)];
-                if (pending.size() >= it.max_raw_points) {
+                uint32_t pending_limit = std::min(it.max_raw_points, (uint32_t)MAX_PENDING_PER_KEY);
+                if (pending.size() >= pending_limit) {
                     pending.erase(pending.begin());
                     ESP_LOGW(TAG, "raw buffer full for %s.%s; oldest point dropped",
                              it.sensor.c_str(), it.attr.c_str());
@@ -825,10 +899,16 @@ static void recorder_loop_task(void *arg) {
                 cached.has_point = true;
                 ESP_LOGD(TAG, "buffered %s.%s = %.3f @ %u", it.sensor.c_str(), it.attr.c_str(), value, (unsigned)now);
             }
-        }
+            }
 
-        if ((uint32_t)(now - last_raw_flush) >= RAW_FLUSH_INTERVAL_S) {
-            esp_err_t err = flush_pending_raw_points();
+            if ((uint32_t)(now - last_raw_flush) >= RAW_FLUSH_INTERVAL_S) {
+            esp_err_t err = ESP_OK;
+            try {
+                err = flush_pending_raw_points();
+            } catch (const std::bad_alloc &) {
+                err = ESP_ERR_NO_MEM;
+                ESP_LOGW(TAG, "raw flush failed: out of memory");
+            }
             if (err != ESP_OK) {
                 ESP_LOGW(TAG, "buffered raw points remain pending after flush failure");
             }
@@ -836,13 +916,35 @@ static void recorder_loop_task(void *arg) {
         }
 
         if (now - last_hour_run >= HOUR_AGGREGATION_CHECK_S && (now % HOUR_AGGREGATION_CHECK_S) < 5) {
-            data_recorder_run_hour_aggregation();
+            esp_err_t err = ESP_OK;
+            try {
+                err = data_recorder_run_hour_aggregation();
+            } catch (const std::bad_alloc &) {
+                err = ESP_ERR_NO_MEM;
+                ESP_LOGW(TAG, "hour aggregation failed: out of memory");
+            }
+            if (err != ESP_OK) {
+                vTaskDelay(pdMS_TO_TICKS(1000));
+            }
             last_hour_run = hour_floor(now);
         }
 
         if (now - last_cleanup >= CLEANUP_INTERVAL_S) {
-            data_recorder_run_cleanup();
+            esp_err_t err = ESP_OK;
+            try {
+                err = data_recorder_run_cleanup();
+            } catch (const std::bad_alloc &) {
+                err = ESP_ERR_NO_MEM;
+                ESP_LOGW(TAG, "cleanup failed: out of memory");
+            }
+            if (err != ESP_OK) {
+                vTaskDelay(pdMS_TO_TICKS(1000));
+            }
             last_cleanup = now;
+        }
+        } catch (const std::bad_alloc &) {
+            ESP_LOGW(TAG, "recorder loop iteration failed: out of memory");
+            vTaskDelay(pdMS_TO_TICKS(2000));
         }
     }
 }
