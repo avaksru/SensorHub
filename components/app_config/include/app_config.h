@@ -58,6 +58,16 @@ struct SensorConfig {
     double min = -100000.0;
     double max = 100000.0;
     double step = 1.0;
+
+    /* Параметры виртуального термостата (driver="virtual", type="THERMOSTAT_H").
+       target_temp — целевая температура, hysteresis — величина гистерезиса,
+       sensor_id — ID элемента-датчика температуры, actuator_id — ID управляемого
+       элемента (PIN или виртуальный SWITCH). */
+    float target_temp = 0.0f;
+    float hysteresis = 1.0f;
+    std::string sensor_id;
+    std::string sensor_attr;
+    std::string actuator_id;
 };
 
 

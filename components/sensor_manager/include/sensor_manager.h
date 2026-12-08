@@ -29,6 +29,14 @@ public:
        Возвращает false, если элемент не найден или не управляемый. */
     bool setControl(const std::string &id, int value);
 
+    /* Изменить runtime-параметры виртуального термостата: загружает текущее
+       состояние, применяет только переданные поля (set-флаги), сохраняет JSON
+       в virtual_state и обновляет кэш телеметрии. */
+    bool setThermostatRuntime(const std::string &id,
+                              bool running_set, bool running,
+                              bool target_set, float target,
+                              bool hysteresis_set, float hysteresis);
+
     /* Записать значение виртуального поля ввода и сразу обновить числовой кэш,
        если значение является числом. */
     bool setVirtualInput(const std::string &id, const std::string &value);
@@ -54,7 +62,7 @@ private:
 
     SensorSystemConfig cfg_;
     std::vector<std::unique_ptr<GenericSensor>> sensors_;
-    mutable std::mutex mtx_;
+    mutable std::recursive_mutex mtx_;
     mutable std::map<std::string, SensorDataMap> latest_;
     mutable std::map<std::string, SensorTextDataMap> latest_text_;
     /* Время последнего фактического замера датчика, мс (esp_timer, монотонное) */

@@ -57,12 +57,19 @@ struct AutomationCondition {
 };
 
 struct AutomationAction {
-    enum Type { Property, Mqtt, State, Delay, Lua } type;
+    enum Type { Property, Mqtt, State, Delay, Lua, Thermostat } type;
     std::string endpoint, property, topic, message, stateName, script;
     AutomationStatement statement;
     bool retain = false;
     std::string triggerName;
     bool active = true;
+    /* Поля только для действия thermostat */
+    bool thermostat_running_set = false;
+    bool thermostat_running = false;
+    bool thermostat_target_set = false;
+    double thermostat_target = 0;
+    bool thermostat_hysteresis_set = false;
+    double thermostat_hysteresis = 0;
 };
 
 struct Automation {
@@ -82,13 +89,18 @@ public:
     using MqttSubscribeCb = std::function<void(const std::string &topic)>;
     using ControlCb = std::function<bool(const std::string &id, const AutomationValue &value)>;
     using GetSensorCb = std::function<AutomationValue(const std::string &id)>;
+    using ThermostatCb = std::function<bool(const std::string &id,
+                                            bool running_set, bool running,
+                                            bool target_set, float target,
+                                            bool hysteresis_set, float hysteresis)>;
 
     LocalAutomation();
     ~LocalAutomation();
 
     esp_err_t init(const std::string &hostname, const std::string &topicPrefix,
                    MqttPublishCb publish, MqttSubscribeCb subscribe,
-                   ControlCb control, GetSensorCb getSensor);
+                   ControlCb control, GetSensorCb getSensor,
+                   ThermostatCb thermostat = nullptr);
     esp_err_t load();
     esp_err_t save();
     esp_err_t clear();
@@ -127,6 +139,7 @@ private:
     MqttSubscribeCb subscribe_;
     ControlCb control_;
     GetSensorCb getSensor_;
+    ThermostatCb thermostat_;
     bool initialized_ = false;
 
     std::shared_ptr<Automation> parseAutomation(cJSON *json) const;

@@ -65,6 +65,13 @@ static cJSON *sensor_to_json(const SensorConfig &s) {
         if (s.max != 100000.0) cJSON_AddNumberToObject(o, "max", s.max);
         if (s.step != 1.0) cJSON_AddNumberToObject(o, "step", s.step);
     }
+    if (s.driver == "virtual" && s.type == "THERMOSTAT_H") {
+        cJSON_AddNumberToObject(o, "target_temp", s.target_temp);
+        cJSON_AddNumberToObject(o, "hysteresis", s.hysteresis);
+        if (!s.sensor_id.empty()) cJSON_AddStringToObject(o, "sensor_id", s.sensor_id.c_str());
+        if (!s.sensor_attr.empty()) cJSON_AddStringToObject(o, "sensor_attr", s.sensor_attr.c_str());
+        if (!s.actuator_id.empty()) cJSON_AddStringToObject(o, "actuator_id", s.actuator_id.c_str());
+    }
     return o;
 }
 
@@ -131,6 +138,11 @@ esp_err_t config_store_sensors_from_json(const std::string &json, SensorSystemCo
             if ((v = cJSON_GetObjectItem(item, "min")) && cJSON_IsNumber(v)) s.min = v->valuedouble;
             if ((v = cJSON_GetObjectItem(item, "max")) && cJSON_IsNumber(v)) s.max = v->valuedouble;
             if ((v = cJSON_GetObjectItem(item, "step")) && cJSON_IsNumber(v)) s.step = v->valuedouble;
+            if ((v = cJSON_GetObjectItem(item, "target_temp")) && cJSON_IsNumber(v)) s.target_temp = (float)v->valuedouble;
+            if ((v = cJSON_GetObjectItem(item, "hysteresis")) && cJSON_IsNumber(v)) s.hysteresis = (float)v->valuedouble;
+            if ((v = cJSON_GetObjectItem(item, "sensor_id")) && cJSON_IsString(v)) s.sensor_id = v->valuestring;
+            if ((v = cJSON_GetObjectItem(item, "sensor_attr")) && cJSON_IsString(v)) s.sensor_attr = v->valuestring;
+            if ((v = cJSON_GetObjectItem(item, "actuator_id")) && cJSON_IsString(v)) s.actuator_id = v->valuestring;
             if ((v = cJSON_GetObjectItem(item, "units")) && cJSON_IsObject(v)) {
                 for (cJSON *uv = v->child; uv; uv = uv->next)
                     if (uv->string && cJSON_IsString(uv)) s.units[uv->string] = uv->valuestring;

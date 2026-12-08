@@ -29,6 +29,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cmath>
+#include <cfloat>
 #include <memory>
 #include <mutex>
 
@@ -79,9 +80,11 @@ static std::unique_ptr<GenericSensor> createSensor(const SensorConfig &cfg) {
     }
     if (cfg.driver == "virtual") {
         /* Виртуальные элементы без GPIO: INPUT — поле ввода (переменная
-           для Lua-скриптов), SWITCH — программный переключатель. */
+           для Lua-скриптов), SWITCH — программный переключатель,
+           THERMOSTAT_H — термостат с гистерезисом. */
         if (cfg.type == "INPUT")  return std::make_unique<VirtualInputAdapter>();
         if (cfg.type == "SWITCH") return std::make_unique<VirtualSwitchAdapter>();
+        if (cfg.type == "THERMOSTAT_H") return std::make_unique<VirtualThermostatAdapter>();
     }
     ESP_LOGW(TAG, "unsupported sensor driver/type: %s/%s", cfg.driver.c_str(), cfg.type.c_str());
     return nullptr;
@@ -92,7 +95,7 @@ bool SensorManager::init(const SensorSystemConfig &cfg) {
 }
 
 bool SensorManager::reload(const SensorSystemConfig &cfg) {
-    std::lock_guard<std::mutex> lock(mtx_);
+    std::lock_guard<std::recursive_mutex> lock(mtx_);
     sensors_.clear();
     latest_.clear();
     latest_text_.clear();
@@ -113,6 +116,35 @@ bool SensorManager::reload(const SensorSystemConfig &cfg) {
             ESP_LOGW(TAG, "failed to init sensor %s, will retry on poll", sc.id.c_str());
         }
     }
+    /* Callbacks для виртуальных термостатов: чтение температуры из кэша
+       latest_ и управление выходом через setControl. Устанавливаем здесь,
+       чтобы адаптер мог использовать их на первом же poll(). */
+    virtual_thermostat_set_callbacks(
+        [this](const std::string &sensor_id, const std::string &sensor_attr, float &out) -> bool {
+            auto it = latest_.find(sensor_id);
+            if (it == latest_.end()) return false;
+            if (!sensor_attr.empty()) {
+                auto ait = it->second.find(sensor_attr);
+                if (ait != it->second.end()) {
+                    out = ait->second;
+                    return std::isfinite(out);
+                }
+                return false;
+            }
+            static const char *attrs[] = {"temperature", "temp", "t", "value"};
+            for (const char *attr : attrs) {
+                auto ait = it->second.find(attr);
+                if (ait != it->second.end()) {
+                    out = ait->second;
+                    return std::isfinite(out);
+                }
+            }
+            return false;
+        },
+        [this](const std::string &actuator_id, int value) -> bool {
+            return setControl(actuator_id, value);
+        }
+    );
     return true;
 }
 
@@ -120,7 +152,7 @@ bool SensorManager::reload(const SensorSystemConfig &cfg) {
    только те, у кого истёк их poll_interval_ms. */
 bool SensorManager::poll(std::map<std::string, SensorDataMap> &out, bool only_due) const {
     {
-        std::lock_guard<std::mutex> lock(mtx_);
+        std::lock_guard<std::recursive_mutex> lock(mtx_);
         out.clear();
         /* Монотонное время в мс (esp_timer): не зависит от тиков и их переполнения */
         const int64_t now_ms = esp_timer_get_time() / 1000;
@@ -192,7 +224,7 @@ bool SensorManager::pollDue(std::map<std::string, SensorDataMap> &out) const {
 }
 
 bool SensorManager::setControl(const std::string &id, int value) {
-    std::lock_guard<std::mutex> lock(mtx_);
+    std::lock_guard<std::recursive_mutex> lock(mtx_);
     for (auto &s : sensors_) {
         if (s->id() != id || !s->isControllable()) continue;
         if (!s->setControl(value)) return false;
@@ -204,7 +236,7 @@ bool SensorManager::setControl(const std::string &id, int value) {
 }
 
 bool SensorManager::setVirtualInput(const std::string &id, const std::string &value) {
-    std::lock_guard<std::mutex> lock(mtx_);
+    std::lock_guard<std::recursive_mutex> lock(mtx_);
     const SensorConfig *cfg = nullptr;
     for (const auto &sensor_cfg : cfg_.sensors) {
         if (sensor_cfg.id == id && sensor_cfg.driver == "virtual" && sensor_cfg.type == "INPUT") {
@@ -232,8 +264,60 @@ bool SensorManager::setVirtualInput(const std::string &id, const std::string &va
     return true;
 }
 
+bool SensorManager::setThermostatRuntime(const std::string &id,
+                                         bool running_set, bool running,
+                                         bool target_set, float target,
+                                         bool hysteresis_set, float hysteresis) {
+    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    const SensorConfig *cfg = nullptr;
+    for (const auto &sc : cfg_.sensors) {
+        if (sc.driver == "virtual" && sc.type == "THERMOSTAT_H" && sc.id == id) { cfg = &sc; break; }
+    }
+    if (!cfg) return false;
+
+    float cur_target = cfg->target_temp;
+    float cur_hysteresis = cfg->hysteresis;
+    bool cur_running = true;
+    std::string raw;
+    if (virtual_state_get(id, raw) && !raw.empty()) {
+        cJSON *st = cJSON_Parse(raw.c_str());
+        if (st) {
+            cJSON *v;
+            if ((v = cJSON_GetObjectItem(st, "target")) && cJSON_IsNumber(v))
+                cur_target = (float)v->valuedouble;
+            if ((v = cJSON_GetObjectItem(st, "hysteresis")) && cJSON_IsNumber(v))
+                cur_hysteresis = (float)v->valuedouble;
+            if ((v = cJSON_GetObjectItem(st, "running")) && cJSON_IsBool(v))
+                cur_running = cJSON_IsTrue(v);
+            cJSON_Delete(st);
+        }
+    }
+    if (running_set) cur_running = running;
+    if (target_set) cur_target = std::round(target * 100.0f) / 100.0f;
+    if (hysteresis_set) cur_hysteresis = std::round(hysteresis * 100.0f) / 100.0f;
+
+    cJSON *st = cJSON_CreateObject();
+    cJSON_AddNumberToObject(st, "target", cur_target);
+    cJSON_AddNumberToObject(st, "hysteresis", cur_hysteresis);
+    cJSON_AddBoolToObject(st, "running", cur_running);
+    char *str = cJSON_PrintUnformatted(st);
+    cJSON_Delete(st);
+    if (!str) return false;
+    std::string json(str);
+    cJSON_free(str);
+
+    esp_err_t e = virtual_state_set(id, json, cfg->persist);
+    if (e != ESP_OK)
+        ESP_LOGW(TAG, "thermostat '%s': не удалось сохранить состояние (%s)", id.c_str(), esp_err_to_name(e));
+
+    latest_[id]["running"] = cur_running ? 1.0f : 0.0f;
+    latest_[id]["target"] = std::round(cur_target * 100.0f) / 100.0f;
+    latest_[id]["hysteresis"] = std::round(cur_hysteresis * 100.0f) / 100.0f;
+    return true;
+}
+
 bool SensorManager::reinitOne(const std::string &id) {
-    std::lock_guard<std::mutex> lock(mtx_);
+    std::lock_guard<std::recursive_mutex> lock(mtx_);
     for (auto &s : sensors_) {
         if (s->id() != id) continue;
         /* Находим оригинальную конфигурацию для этого id */
@@ -256,17 +340,17 @@ bool SensorManager::reinitOne(const std::string &id) {
 }
 
 std::map<std::string, SensorDataMap> SensorManager::latestReadings() const {
-    std::lock_guard<std::mutex> lock(mtx_);
+    std::lock_guard<std::recursive_mutex> lock(mtx_);
     return latest_;
 }
 
 std::map<std::string, SensorTextDataMap> SensorManager::latestTextReadings() const {
-    std::lock_guard<std::mutex> lock(mtx_);
+    std::lock_guard<std::recursive_mutex> lock(mtx_);
     return latest_text_;
 }
 
 std::vector<SensorConfig> SensorManager::configs() const {
-    std::lock_guard<std::mutex> lock(mtx_);
+    std::lock_guard<std::recursive_mutex> lock(mtx_);
     return cfg_.sensors;
 }
 

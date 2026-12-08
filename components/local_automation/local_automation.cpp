@@ -5,6 +5,7 @@
 #include "esp_random.h"
 #include "esp_timer.h"
 #include <algorithm>
+#include <cerrno>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
@@ -110,6 +111,24 @@ static std::string trim(const std::string &s) {
     return s.substr(a, b - a);
 }
 
+static bool parseFiniteNumber(const AutomationValue &value, double &out) {
+    if (value.type == AutomationValue::Number) {
+        out = value.n;
+        return std::isfinite(out);
+    }
+    if (value.type != AutomationValue::String) return false;
+
+    const std::string text = trim(value.s);
+    if (text.empty()) return false;
+    char *end = nullptr;
+    errno = 0;
+    const double parsed = std::strtod(text.c_str(), &end);
+    if (end == text.c_str() || *end != '\0' || errno == ERANGE || !std::isfinite(parsed))
+        return false;
+    out = parsed;
+    return true;
+}
+
 static bool strToBool(const std::string &s) {
     if (s.empty()) return false;
     static const char *truthy[] = {"on", "true", "1", "yes", "open", "occupied", "detected", "low", "wet"};
@@ -163,7 +182,8 @@ LocalAutomation::~LocalAutomation() = default;
 
 esp_err_t LocalAutomation::init(const std::string &hostname, const std::string &topicPrefix,
                                 MqttPublishCb publish, MqttSubscribeCb subscribe,
-                                ControlCb control, GetSensorCb getSensor) {
+                                ControlCb control, GetSensorCb getSensor,
+                                ThermostatCb thermostat) {
     {
         std::lock_guard<std::recursive_mutex> lock(mtx_);
         hostname_ = hostname;
@@ -172,6 +192,7 @@ esp_err_t LocalAutomation::init(const std::string &hostname, const std::string &
         subscribe_ = subscribe;
         control_ = control;
         getSensor_ = getSensor;
+        thermostat_ = thermostat;
         initialized_ = true;
     }
     return load();
@@ -555,6 +576,7 @@ std::shared_ptr<AutomationAction> LocalAutomation::parseAction(cJSON *json) cons
     else if (type == "state") a->type = AutomationAction::State;
     else if (type == "delay") a->type = AutomationAction::Delay;
     else if (type == "lua") a->type = AutomationAction::Lua;
+    else if (type == "thermostat") a->type = AutomationAction::Thermostat;
     else return nullptr;
 
     a->endpoint = jstr(json, "endpoint");
@@ -616,6 +638,21 @@ std::shared_ptr<AutomationAction> LocalAutomation::parseAction(cJSON *json) cons
         } else if (a->statement.hasValue && a->statement.kind != AutomationStatement::Value) {
             a->statement.kind = AutomationStatement::Value;
         }
+    }
+
+    if (a->type == AutomationAction::Thermostat) {
+        cJSON *tr = cJSON_GetObjectItem(json, "running");
+        if (cJSON_IsBool(tr) || cJSON_IsNumber(tr)) {
+            a->thermostat_running_set = true;
+            a->thermostat_running = cJSON_IsTrue(tr) || (cJSON_IsNumber(tr) && tr->valuedouble != 0);
+        }
+        cJSON *tt = cJSON_GetObjectItem(json, "target");
+        if (cJSON_IsNumber(tt)) { a->thermostat_target_set = true; a->thermostat_target = tt->valuedouble; }
+        cJSON *th = cJSON_GetObjectItem(json, "hysteresis");
+        if (cJSON_IsNumber(th)) { a->thermostat_hysteresis_set = true; a->thermostat_hysteresis = th->valuedouble; }
+        if (a->endpoint.empty() ||
+            (!a->thermostat_running_set && !a->thermostat_target_set && !a->thermostat_hysteresis_set))
+            return nullptr;
     }
     return a;
 }
@@ -716,7 +753,8 @@ cJSON *LocalAutomation::serializeAction(const AutomationAction &a) const {
     const char *type = a.type == AutomationAction::Property ? "property" :
         a.type == AutomationAction::Mqtt ? "mqtt" :
         a.type == AutomationAction::State ? "state" :
-        a.type == AutomationAction::Delay ? "delay" : "lua";
+        a.type == AutomationAction::Delay ? "delay" :
+        a.type == AutomationAction::Thermostat ? "thermostat" : "lua";
     cJSON_AddStringToObject(o, "type", type);
     cJSON_AddStringToObject(o, "uuid", uuid_new().c_str());
     cJSON_AddBoolToObject(o, "active", a.active);
@@ -734,6 +772,11 @@ cJSON *LocalAutomation::serializeAction(const AutomationAction &a) const {
     } else if (a.statement.hasValue) {
         const std::string key = a.type == AutomationAction::Delay ? "delay" : stmtKey(a.statement.kind);
         cJSON_AddItemToObject(o, key.c_str(), valueToCjson(a.statement.value));
+    }
+    if (a.type == AutomationAction::Thermostat) {
+        if (a.thermostat_running_set) cJSON_AddBoolToObject(o, "running", a.thermostat_running);
+        if (a.thermostat_target_set) cJSON_AddNumberToObject(o, "target", a.thermostat_target);
+        if (a.thermostat_hysteresis_set) cJSON_AddNumberToObject(o, "hysteresis", a.thermostat_hysteresis);
     }
     return o;
 }
@@ -1192,15 +1235,42 @@ void LocalAutomation::runActions(const std::vector<std::shared_ptr<AutomationAct
                     sid = endpoint.substr(10);
                 else
                     sid = endpoint; // allow bare sensorId as well
-                if (a->statement.kind == AutomationStatement::Increase ||
-                    a->statement.kind == AutomationStatement::Decrease) {
-                    AutomationValue old = getSensor_(sid);
-                    double v = a->statement.kind == AutomationStatement::Increase
-                        ? old.asNumber() + val.asNumber()
-                        : old.asNumber() - val.asNumber();
-                    val = AutomationValue(v);
+                if (prop == "target" || prop == "hysteresis") {
+                    if (a->statement.kind != AutomationStatement::Value) {
+                        ESP_LOGW(TAG, "thermostat action: %s for %s requires a value",
+                                 prop.c_str(), sid.c_str());
+                        break;
+                    }
+                    double numeric_value;
+                    if (!parseFiniteNumber(val, numeric_value) ||
+                        (prop == "hysteresis" && numeric_value < 0.0) ||
+                        !std::isfinite(static_cast<float>(numeric_value))) {
+                        ESP_LOGW(TAG, "thermostat action: invalid %s value for %s",
+                                 prop.c_str(), sid.c_str());
+                        break;
+                    }
+                    const float value = static_cast<float>(numeric_value);
+                    const bool target_set = prop == "target";
+                    const bool hysteresis_set = prop == "hysteresis";
+                    if (!thermostat_ ||
+                        !thermostat_(sid, false, false, target_set, value,
+                                     hysteresis_set, value)) {
+                        ESP_LOGW(TAG, "thermostat action: failed to set %s for %s",
+                                 prop.c_str(), sid.c_str());
+                        break;
+                    }
+                    val = AutomationValue(numeric_value);
+                } else {
+                    if (a->statement.kind == AutomationStatement::Increase ||
+                        a->statement.kind == AutomationStatement::Decrease) {
+                        AutomationValue old = getSensor_(sid);
+                        double v = a->statement.kind == AutomationStatement::Increase
+                            ? old.asNumber() + val.asNumber()
+                            : old.asNumber() - val.asNumber();
+                        val = AutomationValue(v);
+                    }
+                    control_(sid, val);
                 }
-                control_(sid, val);
                 if (publish_) {
                     cJSON *o = cJSON_CreateObject();
                     cJSON_AddItemToObject(o, prop.c_str(), valueToCjson(val));
@@ -1239,6 +1309,15 @@ void LocalAutomation::runActions(const std::vector<std::shared_ptr<AutomationAct
                              result.error.empty() ? "script did not run" : result.error.c_str());
                 else
                     ESP_LOGI(TAG, "Lua action executed: %s", a->script.c_str());
+                break;
+            }
+            case AutomationAction::Thermostat: {
+                std::string endpoint = parsePattern(a->endpoint, meta).asString();
+                if (thermostat_)
+                    thermostat_(endpoint,
+                                a->thermostat_running_set, a->thermostat_running,
+                                a->thermostat_target_set, (float)a->thermostat_target,
+                                a->thermostat_hysteresis_set, (float)a->thermostat_hysteresis);
                 break;
             }
         }

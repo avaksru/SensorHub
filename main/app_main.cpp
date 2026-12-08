@@ -87,6 +87,14 @@ extern "C" void app_main(void)
             if (it != r.end() && !it->second.empty())
                 return AutomationValue((double)it->second.begin()->second);
             return AutomationValue();
+        },
+        [](const std::string &id,
+           bool running_set, bool running,
+           bool target_set, float target,
+           bool hysteresis_set, float hysteresis) {
+            return manager.setThermostatRuntime(id, running_set, running,
+                                                target_set, target,
+                                                hysteresis_set, hysteresis);
         }
     );
     sensor_manager_set_automation(&automation);

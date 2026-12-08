@@ -37,6 +37,7 @@
 #include <unistd.h>
 #include <cctype>
 #include <cerrno>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
@@ -205,6 +206,7 @@ static esp_err_t time_post_handler(httpd_req_t *req);
 static esp_err_t control_post_handler(httpd_req_t *req);
 static esp_err_t virtual_list_handler(httpd_req_t *req);
 static esp_err_t virtual_post_handler(httpd_req_t *req);
+static esp_err_t thermostat_post_handler(httpd_req_t *req);
 static esp_err_t ota_status_handler(httpd_req_t *req);
 static esp_err_t ota_upgrade_handler(httpd_req_t *req);
 static esp_err_t ota_upload_handler(httpd_req_t *req);
@@ -564,6 +566,87 @@ static esp_err_t virtual_post_handler(httpd_req_t *req) {
     }
     if (!cfg->persist)
         ESP_LOGI(TAG, "virtual '%s': значение без сохранения (persist выключен)", id.c_str());
+    httpd_resp_set_type(req, "application/json");
+    return httpd_resp_sendstr(req, "{\"status\":\"ok\"}");
+}
+
+/* POST /api/thermostat {"id":"…","running":true,"target":22.5,"hysteresis":1.0}
+   — изменить runtime-параметры виртуального термостата. Поля optional;
+   отсутствующие оставляют прежнее значение. Записывает JSON-состояние в
+   virtual_state и сразу обновляет кэш телеметрии для web-интерфейса. */
+static esp_err_t thermostat_post_handler(httpd_req_t *req) {
+    if (!s_manager) return httpd_resp_send_500(req);
+    std::string body = read_body(req, 1024);
+    cJSON *root = cJSON_Parse(body.c_str());
+    if (!root) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "invalid json");
+        return ESP_FAIL;
+    }
+    cJSON *jid = cJSON_GetObjectItem(root, "id");
+    std::string id = (cJSON_IsString(jid) && jid->valuestring[0]) ? jid->valuestring : "";
+    SensorConfig thermostat_cfg;
+    bool thermostat_found = false;
+    if (!id.empty())
+        for (const auto &c : s_manager->configs())
+            if (c.driver == "virtual" && c.type == "THERMOSTAT_H" && c.id == id) {
+                thermostat_cfg = c;
+                thermostat_found = true;
+                break;
+            }
+    if (!thermostat_found) {
+        cJSON_Delete(root);
+        httpd_resp_send_err(req, HTTPD_404_NOT_FOUND, "unknown thermostat");
+        return ESP_FAIL;
+    }
+
+    /* текущее runtime-состояние из virtual_state либо дефолты из конфигурации */
+    float target = thermostat_cfg.target_temp;
+    float hysteresis = thermostat_cfg.hysteresis;
+    bool running = true;
+    std::string raw;
+    if (virtual_state_get(id, raw) && !raw.empty()) {
+        cJSON *st = cJSON_Parse(raw.c_str());
+        if (st) {
+            cJSON *v;
+            if ((v = cJSON_GetObjectItem(st, "target")) && cJSON_IsNumber(v)) target = (float)v->valuedouble;
+            if ((v = cJSON_GetObjectItem(st, "hysteresis")) && cJSON_IsNumber(v)) hysteresis = (float)v->valuedouble;
+            if ((v = cJSON_GetObjectItem(st, "running")) && cJSON_IsBool(v)) running = cJSON_IsTrue(v);
+            cJSON_Delete(st);
+        }
+    }
+
+    bool running_set = false, target_set = false, hysteresis_set = false;
+    cJSON *running_value = cJSON_GetObjectItem(root, "running");
+    cJSON *target_value = cJSON_GetObjectItem(root, "target");
+    cJSON *hysteresis_value = cJSON_GetObjectItem(root, "hysteresis");
+    if (running_value && (cJSON_IsBool(running_value) || cJSON_IsNumber(running_value))) {
+        running_set = true;
+        running = cJSON_IsTrue(running_value) ||
+                  (cJSON_IsNumber(running_value) && running_value->valuedouble != 0);
+    }
+    if (target_value && cJSON_IsNumber(target_value) && std::isfinite(target_value->valuedouble)) {
+        target_set = true;
+        target = (float)target_value->valuedouble;
+    }
+    if (hysteresis_value && cJSON_IsNumber(hysteresis_value) &&
+        std::isfinite(hysteresis_value->valuedouble) && hysteresis_value->valuedouble >= 0.0) {
+        hysteresis_set = true;
+        hysteresis = (float)hysteresis_value->valuedouble;
+    }
+    if ((!running_set && !target_set && !hysteresis_set) ||
+        (running_value && !running_set) ||
+        (target_value && !target_set) ||
+        (hysteresis_value && !hysteresis_set)) {
+        cJSON_Delete(root);
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "invalid thermostat parameters");
+        return ESP_FAIL;
+    }
+    cJSON_Delete(root);
+
+    if (!s_manager->setThermostatRuntime(id, running_set, running, target_set, target, hysteresis_set, hysteresis)) {
+        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "failed to set thermostat state");
+        return ESP_FAIL;
+    }
     httpd_resp_set_type(req, "application/json");
     return httpd_resp_sendstr(req, "{\"status\":\"ok\"}");
 }
@@ -1837,6 +1920,7 @@ static esp_err_t server_start_once(void) {
         {.uri = "/api/virtual",           .method = HTTP_GET,    .handler = virtual_list_handler,    .user_ctx = nullptr},
         {.uri = "/api/virtual",           .method = HTTP_POST,   .handler = virtual_post_handler,    .user_ctx = nullptr},
         {.uri = "/api/control",           .method = HTTP_POST,   .handler = control_post_handler,    .user_ctx = nullptr},
+        {.uri = "/api/thermostat",        .method = HTTP_POST,   .handler = thermostat_post_handler, .user_ctx = nullptr},
         {.uri = "/api/ota",               .method = HTTP_GET,    .handler = ota_status_handler,      .user_ctx = nullptr},
         {.uri = "/api/ota",               .method = HTTP_POST,   .handler = ota_upload_handler,      .user_ctx = nullptr},
         {.uri = "/api/ota/upgrade",       .method = HTTP_POST,   .handler = ota_upgrade_handler,     .user_ctx = nullptr},
@@ -1894,8 +1978,9 @@ static esp_err_t supported_handler(httpd_req_t *req) {
         {"builtin", "GPIO_IN"},  /* GPIO_in (button): чтение состояния входа GPIO */
         {"onewire", "DS18B20"},  /* температура на шине 1-Wire */
         {"lua", "SCRIPT"},   /* виртуальный датчик: результат вычисляет скрипт Lua */
-        {"virtual", "INPUT"},    /* виртуальное поле ввода: переменная для Lua (число/текст/время) */
-        {"virtual", "SWITCH"},   /* виртуальный переключатель без GPIO: тумблер в web, 0/1 в Lua */
+        {"virtual", "INPUT"},       /* виртуальное поле ввода: переменная для Lua (число/текст/время) */
+        {"virtual", "SWITCH"},      /* виртуальный переключатель без GPIO: тумблер в web, 0/1 в Lua */
+        {"virtual", "THERMOSTAT_H"}, /* виртуальный термостат с гистерезисом: управляет выходом по температуре */
     };
     for (auto &s : items) {
         cJSON *o = cJSON_CreateObject();
@@ -1977,11 +2062,33 @@ static esp_err_t config_post_handler(httpd_req_t *req) {
         httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "invalid json");
         return ESP_FAIL;
     }
+    const std::vector<SensorConfig> previous = s_manager ? s_manager->configs() : std::vector<SensorConfig>{};
     if (config_store_save_sensors(cfg) != ESP_OK) {
         httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "save failed");
         return ESP_FAIL;
     }
-    if (s_manager) s_manager->reload(cfg);
+    if (s_manager) {
+        if (!s_manager->reload(cfg)) {
+            httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "sensor reload failed");
+            return ESP_FAIL;
+        }
+        for (const auto &updated : cfg.sensors) {
+            if (updated.driver != "virtual" || updated.type != "THERMOSTAT_H") continue;
+            bool apply_config_runtime = true;
+            for (const auto &old : previous) {
+                if (old.id != updated.id || old.driver != "virtual" || old.type != "THERMOSTAT_H") continue;
+                apply_config_runtime = old.target_temp != updated.target_temp ||
+                                       old.hysteresis != updated.hysteresis;
+                break;
+            }
+            if (apply_config_runtime &&
+                !s_manager->setThermostatRuntime(updated.id, false, false, true, updated.target_temp,
+                                                 true, updated.hysteresis)) {
+                httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "thermostat update failed");
+                return ESP_FAIL;
+            }
+        }
+    }
     homed_discovery_request_layout_republish();
     httpd_resp_set_type(req, "application/json");
     return httpd_resp_sendstr(req, "{\"status\":\"ok\"}");

@@ -349,6 +349,82 @@ static int l_virtual_set(lua_State *L) {
     return 1;
 }
 
+/* thermostat_set(id, running, target, hysteresis) — изменить runtime-параметры
+   виртуального термостата (THERMOSTAT_H). Параметры running/target/hysteresis
+   optional; nil — не менять. Состояние хранится в virtual_state (persist зависит
+   от настройки элемента). Возвращает true/false. */
+static int l_thermostat_set(lua_State *L) {
+    const char *id = luaL_checkstring(L, 1);
+    bool has_running = false, running = false;
+    bool has_target = false;
+    bool has_hysteresis = false;
+    float target = 0.0f, hysteresis = 0.0f;
+    if (lua_gettop(L) >= 2 && !lua_isnil(L, 2)) {
+        has_running = true;
+        running = lua_toboolean(L, 2);
+    }
+    if (lua_gettop(L) >= 3 && !lua_isnil(L, 3)) {
+        has_target = true;
+        target = (float)luaL_checknumber(L, 3);
+    }
+    if (lua_gettop(L) >= 4 && !lua_isnil(L, 4)) {
+        has_hysteresis = true;
+        hysteresis = (float)luaL_checknumber(L, 4);
+    }
+
+    bool persist = false;
+    const SensorConfig *cfg = nullptr;
+    if (s_src) {
+        for (auto &c : s_src->configs()) {
+            if (c.driver == "virtual" && c.type == "THERMOSTAT_H" && c.id == id) {
+                cfg = &c;
+                persist = c.persist;
+                break;
+            }
+        }
+    }
+    if (!cfg)
+        return luaL_error(L, "thermostat_set: термостат '%s' не найден", id);
+
+    float cur_target = cfg->target_temp;
+    float cur_hysteresis = cfg->hysteresis;
+    bool cur_running = true;
+    std::string raw;
+    if (virtual_state_get(id, raw) && !raw.empty()) {
+        cJSON *root = cJSON_Parse(raw.c_str());
+        if (root) {
+            cJSON *v;
+            if ((v = cJSON_GetObjectItem(root, "target")) && cJSON_IsNumber(v))
+                cur_target = (float)v->valuedouble;
+            if ((v = cJSON_GetObjectItem(root, "hysteresis")) && cJSON_IsNumber(v))
+                cur_hysteresis = (float)v->valuedouble;
+            if ((v = cJSON_GetObjectItem(root, "running")) && cJSON_IsBool(v))
+                cur_running = cJSON_IsTrue(v);
+            cJSON_Delete(root);
+        }
+    }
+
+    if (has_target) cur_target = std::round(target * 100.0f) / 100.0f;
+    if (has_hysteresis) cur_hysteresis = std::round(hysteresis * 100.0f) / 100.0f;
+    if (has_running) cur_running = running;
+
+    cJSON *root = cJSON_CreateObject();
+    cJSON_AddNumberToObject(root, "target", cur_target);
+    cJSON_AddNumberToObject(root, "hysteresis", cur_hysteresis);
+    cJSON_AddBoolToObject(root, "running", cur_running);
+    char *str = cJSON_PrintUnformatted(root);
+    cJSON_Delete(root);
+    if (!str) return luaL_error(L, "thermostat_set: ошибка JSON");
+    std::string json(str);
+    cJSON_free(str);
+
+    esp_err_t e = virtual_state_set(id, json, persist);
+    if (e != ESP_OK)
+        return luaL_error(L, "thermostat_set: не удалось записать состояние (%s)", esp_err_to_name(e));
+    lua_pushboolean(L, 1);
+    return 1;
+}
+
 /* mqtt_publish(topic, payload); payload по умолчанию "" */
 static int l_mqtt_publish(lua_State *L) {
     const char *topic = luaL_checkstring(L, 1);
@@ -1529,6 +1605,7 @@ static bool vm_open(void) {
     lua_register(s_L, "read", l_read);
     lua_register(s_L, "virtual_get", l_virtual_get);
     lua_register(s_L, "virtual_set", l_virtual_set);
+    lua_register(s_L, "thermostat_set", l_thermostat_set);
     lua_register(s_L, "mqtt_publish", l_mqtt_publish);
     lua_register(s_L, "mqtt_connected", l_mqtt_connected);
     lua_register(s_L, "gpio_mode", l_gpio_mode);
