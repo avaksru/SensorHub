@@ -445,12 +445,20 @@ static esp_err_t mqtt_status_handler(httpd_req_t *req) {
 
 static esp_err_t telemetry_handler(httpd_req_t *req) {
     if (!s_manager) return httpd_resp_send_500(req);
+    /* The UI requests raw values for charts and editable thermostat setpoints. */
+    char query[32];
+    char raw_value[8];
+    const bool raw = httpd_req_get_url_query_str(req, query, sizeof(query)) == ESP_OK &&
+                     httpd_query_key_value(query, "raw", raw_value, sizeof(raw_value)) == ESP_OK &&
+                     strcmp(raw_value, "1") == 0;
     auto readings = s_manager->latestReadings();
     auto text_readings = s_manager->latestTextReadings();
     cJSON *root = cJSON_CreateObject();
     for (auto &[sensorId, data] : readings) {
         cJSON *o = cJSON_CreateObject();
-        for (auto &[k, v] : data) cJSON_AddNumberToObject(o, k.c_str(), v);
+        for (auto &[k, v] : data)
+            cJSON_AddNumberToObject(o, k.c_str(),
+                raw ? static_cast<double>(v) : s_manager->roundForTelemetry(sensorId, k, v));
         auto text = text_readings.find(sensorId);
         if (text != text_readings.end())
             for (const auto &[k, v] : text->second) cJSON_AddStringToObject(o, k.c_str(), v.c_str());
@@ -465,7 +473,9 @@ static esp_err_t telemetry_handler(httpd_req_t *req) {
     /* Секция "lua": время (с) с последней публикации в MQTT из Lua-скрипта.
        -1 — публикаций ещё не было. */
     cJSON *o_lua = cJSON_CreateObject();
-    cJSON_AddNumberToObject(o_lua, "last_pub_ago_s", lua_runtime_last_pub_ago_s());
+    const double lua_age = lua_runtime_last_pub_ago_s();
+    cJSON_AddNumberToObject(o_lua, "last_pub_ago_s",
+        raw ? lua_age : s_manager->roundForTelemetry("lua", "last_pub_ago_s", lua_age));
     cJSON_AddItemToObject(root, "lua", o_lua);
     char *str = cJSON_PrintUnformatted(root);
     httpd_resp_set_type(req, "application/json");
@@ -2059,7 +2069,7 @@ static esp_err_t config_post_handler(httpd_req_t *req) {
     std::string body = read_body(req);
     SensorSystemConfig cfg;
     if (config_store_sensors_from_json(body, cfg) != ESP_OK) {
-        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "invalid json");
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "invalid sensor configuration");
         return ESP_FAIL;
     }
     const std::vector<SensorConfig> previous = s_manager ? s_manager->configs() : std::vector<SensorConfig>{};

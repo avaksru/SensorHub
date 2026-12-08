@@ -121,7 +121,7 @@ select option{background:var(--background-main);color:var(--color-main)}
 .sw input:checked+.tk::after{left:14px}
 .sw input:focus-visible+.tk{box-shadow:0 0 0 2px var(--highlight-error)}
 .toggles{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:12px 18px;align-items:center}
-.toggles .sw{flex:0 0 auto;min-width:0;font-size:.8rem}
+.toggles .sw{flex:0 0 100%;min-width:0;font-size:.8rem}
 .tile .sw{display:flex;align-items:center;gap:8px;font-size:.72rem;color:var(--color-highlight);cursor:pointer}
 .tile .sw span{font-size:.72rem}
 .act{display:flex;gap:10px;flex-wrap:wrap;margin-top:16px}
@@ -173,6 +173,8 @@ select option{background:var(--background-main);color:var(--color-main)}
 .live{display:inline-flex;align-items:center;gap:6px;font-size:.83rem;font-weight:700;color:var(--color-shade);text-transform:uppercase;letter-spacing:.05em}
 .live i{width:7px;height:7px;border-radius:50%;background:var(--color-success);animation:pu 1.8s infinite}
 .tiles{display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(240px,1fr))}
+@media(min-width:1000px){.tiles{grid-template-columns:repeat(4,minmax(240px,1fr))}}
+@media(max-width:660px){.tiles{grid-template-columns:1fr}}
 .tile{background:var(--background-main);border:1px solid var(--border-main);border-radius:var(--border-radius);padding:12px}
 html[data-theme=dark] .tile{background:var(--background-shade)}
 .tile h4{margin:0 0 4px;font-size:1.04rem;display:flex;align-items:center;gap:6px;color:var(--color-highlight)}
@@ -186,8 +188,9 @@ html[data-theme=dark] .tile{background:var(--background-shade)}
 .kv span[data-u]{cursor:pointer;border-bottom:1px dashed var(--border-main)}
 .kv span[data-u]:hover{color:var(--color-warning)}
 .kv b{font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap;color:var(--color-highlight)}
-.kv .ord{border:0;background:none;padding:0 0 0 7px;color:var(--color-shade);cursor:pointer;font-size:.94rem;font-weight:400}
-.kv .ord:hover{color:var(--color-warning)}
+.kv .ord,.kv .prec{border:0;background:none;padding:0 0 0 7px;color:var(--color-shade);cursor:pointer;font-size:.78rem;font-weight:400}
+.kv .ord{font-size:.94rem}
+.kv .ord:hover,.kv .prec:hover{color:var(--color-warning)}
 .vinrow{max-width:100%}
 .vin{flex:1;min-width:0;font-size:1.01rem;color:var(--color-main);background:var(--background-shade);padding:5px 9px;border-radius:var(--border-radius);border:1px solid var(--border-main)}
 .vin::placeholder{color:var(--color-shade)}
@@ -282,7 +285,7 @@ body.net-off #tiles{opacity:.55}
   <section id="p-sensors" class="panel on">
     <article class="card">
       <h2><span>Датчики</span><span class="hs"><button class="b sml" id="sopen">＋ Добавить датчик</button><span class="live"><i></i>live</span></span></h2>
-      <div class="me">Клик по названию параметра — задать единицы измерения (°C, %, kPa…) · 📈 — график и запись истории · ✎ — правка, ✕ — удаление (изменения сохраняются на устройстве сразу)</div>
+      <div class="me">Клик по названию параметра — единицы измерения · pN — точность телеметрии (0–6 знаков, по умолчанию 2) · 📈 — график и запись истории · ✎ — правка, ✕ — удаление (изменения сохраняются на устройстве сразу)</div>
       <div id="tiles" class="tiles"></div>
     </article>
     <article class="card">
@@ -545,11 +548,6 @@ body.net-off #tiles{opacity:.55}
       <label id="minLbl" style="display:none">Минимум (HOMEd number)<input id="vmin" type="number" value="-100000" step="any"></label>
       <label id="maxLbl" style="display:none">Максимум (HOMEd number)<input id="vmax" type="number" value="100000" step="any"></label>
       <label id="stepLbl" style="display:none">Шаг (HOMEd number)<input id="vstep" type="number" value="1" step="any"></label>
-      <div class="toggles">
-        <label id="prstLbl" class="sw" style="display:none"><span>Сохранять состояние (не потеряется при перезагрузке)</span><input type="checkbox" id="prst" checked><i class="tk"></i></label>
-        <label id="homedLbl" class="sw" style="display:none"><span>Discovery HOMEd (проброс в HOMEd-custom)</span><input type="checkbox" id="homed"><i class="tk"></i></label>
-        <label class="sw"><span>Показывать показания на странице «Сенсоры»</span><input type="checkbox" id="shw" checked><i class="tk"></i></label>
-      </div>
       <label class="w" id="scrLbl" style="display:none">Lua-файл с on_update (файлы на вкладке «Lua-файлы»)<select id="scr"></select></label>
       <label id="thTgtLbl" style="display:none">Целевая температура, °C<input id="thTgt" type="number" value="22" step="0.1"></label>
       <label id="thHystLbl" style="display:none">Гистерезис, °C<input id="thHyst" type="number" value="1" step="0.1" min="0"></label>
@@ -557,6 +555,11 @@ body.net-off #tiles{opacity:.55}
       <label id="thActLbl" class="w" style="display:none">Управляемый элемент<select id="thAct"></select></label>
     </div>
     <datalist id="gp"></datalist>
+    <div class="toggles">
+      <label id="prstLbl" class="sw" style="display:none"><span>Сохранять состояние (не потеряется при перезагрузке)</span><input type="checkbox" id="prst" checked><i class="tk"></i></label>
+      <label id="homedLbl" class="sw" style="display:none"><span>Discovery HOMEd (проброс в HOMEd-custom)</span><input type="checkbox" id="homed"><i class="tk"></i></label>
+      <label class="sw"><span>Показывать показания на странице «Сенсоры»</span><input type="checkbox" id="shw" checked><i class="tk"></i></label>
+    </div>
     <div class="act">
       <button class="b" id="add">✔ Сохранить</button>
       <button class="b gh" id="ecancel">Отмена</button>
@@ -598,7 +601,16 @@ const H=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','
 const api=(u,o)=>fetch(u,o).then(r=>r.ok?r.json():null).catch(()=>null);
 const POST=(u,d)=>api(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(d)});
 const sl=ms=>new Promise(r=>setTimeout(r,ms));
-const num=v=>Math.round(v*100)/100;
+const num=(v,d=2)=>Number(v).toLocaleString('en-US',{useGrouping:false,maximumFractionDigits:d});
+const precisionFor=(s,a)=>{
+  const p=s&&s.precision&&s.precision[a];
+  return Number.isInteger(p)&&p>=0&&p<=6?p:2;
+};
+const precisionButton=(s,a,label='p')=>{
+  const p=precisionFor(s,a);
+  const title='Точность '+s.id+'.'+a+': '+p+' знака после запятой; нажмите, чтобы изменить';
+  return '<button type="button" class="prec" data-precision="1" data-s="'+H(s.id)+'" data-a="'+H(a)+'" aria-label="'+H(title)+'" title="'+H(title)+'">'+H(label)+p+'</button>';
+};
 let cfg={sensors:[]},sup=[],wb={},hist={},tele={},vit={},thermostatDraft={};
 
 function toast(t){const e=$('toast');e.textContent=t;e.classList.add('on');clearTimeout(e.h);e.h=setTimeout(()=>e.classList.remove('on'),2400)}
@@ -687,7 +699,7 @@ function updVis(){
       attrs.forEach(attr=>{
         const val=teleData[attr];
         const selected=(s.id===curSensId && attr===curSensAttr)?' selected':'';
-        const hint=Number.isFinite(+val)?` = ${num(val)}`:(attr==='state'?` = ${val}`:(vit[s.id]&&typeof vit[s.id].num==='number'?` = ${vit[s.id].num}`:''));
+        const hint=Number.isFinite(+val)?` = ${num(val,precisionFor(s,attr))}`:(attr==='state'?` = ${val}`:(vit[s.id]&&typeof vit[s.id].num==='number'?` = ${vit[s.id].num}`:''));
         sensOpts+=`<option value="${H(s.id)}||${H(attr)}"${selected}>${H(s.id)} — ${H(attr)}${H(hint)}</option>`;
       });
     });
@@ -757,7 +769,7 @@ function render(){
     :s.driver==='virtual'?(s.type==='INPUT'
       ?`программная переменная без GPIO${s.persist?' · сохраняется после перезагрузки':' · без сохранения (сброс)'} · чтение в Lua: virtual_get('${H(s.id)}')`
       :s.type==='THERMOSTAT_H'
-        ?`термостат · цель ${H(s.target_temp)}°C ± ${H(s.hysteresis)}°C · сенсор ${H(s.sensor_id||'—')} — ${H(s.sensor_attr||'—')} · выход ${H(s.actuator_id||'—')}${s.persist?' · сохраняется':' · без сохранения (сброс)'} · Lua: thermostat_set('${H(s.id)}', running, target, hysteresis)`
+        ?`термостат · цель ${H(num(s.target_temp))}°C ± ${H(num(s.hysteresis))}°C · сенсор ${H(s.sensor_id||'—')} — ${H(s.sensor_attr||'—')} · выход ${H(s.actuator_id||'—')}${s.persist?' · сохраняется':' · без сохранения (сброс)'} · Lua: thermostat_set('${H(s.id)}', running, target, hysteresis)`
         :`программный переключатель без GPIO${s.persist?' · сохраняется после перезагрузки':' · без сохранения (перезагрузка → выкл)'} · в Lua: virtual_get('${H(s.id)}') или sensors.${H(s.id)}.state`)
     :GPIO_TYPES[s.type]?(s.type==='NTC'
       ?`пин ${H(s.gpio==null?'—':s.gpio)} · ${+(s.ntc_mode||2)===1?'NTC к питанию':'NTC к земле'} · B=${H(s.ntc_beta||3950)} · R25=${H(s.ntc_r25_ohm||10000)} · R=${H(s.ntc_fixed_ohm||10000)} Ω · Vdd=${H(s.ntc_vdd_mv||3300)} мВ`
@@ -773,7 +785,9 @@ function render(){
     if(s.driver==='virtual'&&s.type==='INPUT'){
       /* поле ввода — главный элемент карточки (работает и при show=false) */
       const vv=(vit[s.id]&&vit[s.id].text)||'';
+      const hasNumericValue=typeof (tele[s.id]||{}).value==='number';
       body='<div class="kv vinrow"><input class="vin" data-v="'+H(s.id)+'" value="'+H(vv)+'" spellcheck="false" maxlength="64" placeholder="значение переменной"><button class="vset" data-v="'+H(s.id)+'" title="Записать значение">✔</button></div>'
+        +(hasNumericValue?'<div class="kv"><span>Точность value</span><b>'+precisionButton(s,'value')+'</b></div>':'')
         +'<div class="me">В Lua: <b>virtual_get(\''+H(s.id)+'\')</b>'+(typeof (vit[s.id]||{}).num==='number'?' · также sensors.'+H(s.id)+'.value':'')+'</div>';
     }else if(s.driver==='virtual'&&s.type==='THERMOSTAT_H'){
       const td=tele[s.id]||{};
@@ -782,16 +796,21 @@ function render(){
       const tgtV=td.target;
       const hystV=td.hysteresis;
       const state=!!td.state;
-      const temp=Number.isFinite(+tempV)?num(tempV):'—';
+      const temp=Number.isFinite(+tempV)?num(tempV,precisionFor(s,'temperature')):'—';
       const draft=thermostatDraft[s.id];
-      const target=draft?draft.target:(Number.isFinite(+tgtV)?num(tgtV):'');
-      const hysteresis=draft?draft.hysteresis:(Number.isFinite(+hystV)?num(hystV):'');
+      const target=draft?draft.target:(Number.isFinite(+tgtV)?num(tgtV,2):'');
+      const hysteresis=draft?draft.hysteresis:(Number.isFinite(+hystV)?num(hystV,2):'');
       body='<div class="kv"><span>Температура</span><b>'+(temp==='—'?'—':temp+' °C')+'</b></div>'
         +'<div class="kv vinrow"><span>Цель ± гист.</span><input class="vin th-tgt" data-th="'+H(s.id)+'" value="'+H(target)+'" type="number" step="0.1" title="Целевая температура"><input class="vin th-hyst" data-th="'+H(s.id)+'" value="'+H(hysteresis)+'" type="number" step="0.1" min="0" title="Гистерезис"><button type="button" class="vset th-set" data-th="'+H(s.id)+'" title="Применить">✔</button></div>'
+        +'<div class="kv"><span>Точность MQTT/API</span><b>'+precisionButton(s,'temperature','T')+precisionButton(s,'target','ц')+precisionButton(s,'hysteresis','г')+'</b></div>'
         +'<div class="kv"><span>Состояние</span><b>'+(running?'работает':'остановлен')+' · выход '+(state?'ВКЛ':'ВЫКЛ')+'</b></div>'
         +'<div class="act" style="margin-top:8px"><button class="b gh th-run" data-th="'+H(s.id)+'" data-run="'+(running?0:1)+'" style="min-height:28px">'+(running?'⏹ Остановить':'▶ Запустить')+'</button></div>'
         +'<div class="me">В Lua: <b>thermostat_set("'+H(s.id)+'", running, target, hysteresis)</b></div>';
-    }else if(s.show===false)body='<div class="me">Показания скрыты — датчик опрашивается и публикуется в MQTT</div>';
+    }else if(s.show===false){
+      const numericAttrs=Object.entries(tele[s.id]||{}).filter(([,v])=>typeof v==='number');
+      const controls=numericAttrs.length?'<div class="kv"><span>Точность вывода</span><b>'+numericAttrs.map(([a])=>precisionButton(s,a)).join('')+'</b></div>':'';
+      body=controls+'<div class="me">Показания скрыты — датчик опрашивается и публикуется в MQTT</div>';
+    }
     else{
       const uo=s.units||{};
       /* порядок показа строк: перечисленные в s.order — первыми (в сохранённом порядке),
@@ -803,7 +822,7 @@ function render(){
       else body=es.map(([a,v],j)=>{
         const un=typeof v==='number'?(uo[a]?' '+H(uo[a]):''):'';
         const chartable=typeof v==='number';
-        return '<div class="kv"><span data-u data-s="'+H(s.id)+'" data-a="'+H(a)+'" title="Клик — задать единицы измерения">'+H(a)+'</span><b>'+(chartable?num(v):H(v))+un+(es.length>1?'<button class="ord" data-top="1" data-s="'+H(s.id)+'" data-a="'+H(a)+'" title="Клик — показать атрибут первым">⇑</button>':'')+(chartable?'<button class="chart" data-s="'+H(s.id)+'" data-a="'+H(a)+'" title="График и запись истории">📈</button>':'')+'</b></div>'+(j===0&&chartable?'<canvas data-s="'+H(s.id)+'·'+H(a)+'"></canvas>':'');
+        return '<div class="kv"><span data-u data-s="'+H(s.id)+'" data-a="'+H(a)+'" title="Клик — задать единицы измерения">'+H(a)+'</span><b>'+(chartable?num(v,precisionFor(s,a)):H(v))+un+(chartable?precisionButton(s,a):'')+(es.length>1?'<button class="ord" data-top="1" data-s="'+H(s.id)+'" data-a="'+H(a)+'" title="Клик — показать атрибут первым">⇑</button>':'')+(chartable?'<button class="chart" data-s="'+H(s.id)+'" data-a="'+H(a)+'" title="График и запись истории">📈</button>':'')+'</b></div>'+(j===0&&chartable?'<canvas data-s="'+H(s.id)+'·'+H(a)+'"></canvas>':'');
       }).join('');
     }
     return `<div class="tile${s.show===false?' off':''}${i===editI?' editing':''}"><h4><span class="nm">${H(s.id)}</span>${ctlBtn(s.id,tele)}<span class="btns"><button class="edt" data-i="${i}" title="Редактировать">✎</button><button class="del" data-i="${i}" title="Удалить">✕</button></span></h4>${meta}${body}</div>`;
@@ -871,6 +890,8 @@ async function formSensor(){
     addrV=addrFmt(an);
   }
   const o={id,driver:drvV,type:typV,bus:$('bus').value,sda_gpio:+$('sda').value||21,scl_gpio:+$('scl').value||22,i2c_addr:addrV,poll_interval_ms:+$('int').value||5000,show:$('shw').checked,homed_discovery:$('homed').checked};
+  const original=editI>=0?cfg.sensors[editI]:null;
+  if(original&&original.precision)o.precision={...original.precision};
   if(GPIO_TYPES[o.type]){
     const g=Math.floor(+$('gpin').value);
     if(!(g>=0)){toast('⚠ Укажите пин GPIO');return null}
@@ -983,8 +1004,8 @@ function startEdit(i){
   /* sentinel: авто-подстановка единиц по типу не должна затирать единицы датчика при его правке */
   lastUN='\u0000';
   $('scr').value=s.script||'';
-  $('thTgt').value=Number.isFinite(s.target_temp)?s.target_temp:22;
-  $('thHyst').value=Number.isFinite(s.hysteresis)?s.hysteresis:1;
+  $('thTgt').value=Number.isFinite(s.target_temp)?num(s.target_temp):22;
+  $('thHyst').value=Number.isFinite(s.hysteresis)?num(s.hysteresis):1;
   /* выпадающие списки sensor_id / sensor_attr / actuator_id обновятся в updVis() после установки typ */
   $('thSens').value=(s.sensor_id?(s.sensor_id+'||'+(s.sensor_attr||'')):'')||'';
   $('thAct').value=s.actuator_id||'';
@@ -1118,7 +1139,7 @@ const ctlBtn=(k,t)=>{const s=cfg.sensors.find(x=>x.id===k);
   const v=((t[k]||{}).state||0)?1:0;
   return ' <button class="ctl'+(v?' on':'')+'" data-c="'+H(k)+'" title="Переключить элемент">'+(v?'ВКЛ':'ВЫКЛ')+'</button>'};
 async function loadTele(){
-  const nextTele=await api('/api/telemetry');
+  const nextTele=await api('/api/telemetry?raw=1');
   if(nextTele)tele=nextTele;
   const nextVit=await api('/api/virtual');
   if(nextVit)vit=nextVit;   /* значения полей ввода INPUT / состояние SWITCH */
@@ -1213,6 +1234,8 @@ $('tiles').onclick=e=>{
   /* порядок атрибутов: «⇑» на строке — атрибут наверх (проверка до data-u: кнопка живёт в строке) */
   const tp=e.target.closest('[data-top]');
   if(tp)return pushTop(tp.dataset.s,tp.dataset.a);
+  const pr=e.target.closest('[data-precision]');
+  if(pr)return setPrecision(pr.dataset.s,pr.dataset.a);
   const ch=e.target.closest('.chart');
   if(ch)return openChart(ch.dataset.s,ch.dataset.a);
   const el=e.target.closest('[data-u]');if(el)setUnit(el.dataset.s,el.dataset.a)
@@ -1248,6 +1271,31 @@ async function setUnit(sid,attr){
   if(!r)return toast('⚠ Ошибка сохранения');
   cfg=await api('/api/config')||cfg;
   loadTele();render();toast('✔ Сохранено');
+}
+async function setPrecision(sid,attr){
+  const s=cfg.sensors.find(x=>x.id===sid);
+  if(!s)return toast('⚠ Элемент не найден в конфигурации');
+  const raw=prompt('Знаков после запятой для '+sid+'.'+attr+' (0–6; пустое поле — по умолчанию 2)',String(precisionFor(s,attr)));
+  if(raw===null)return;
+  const value=raw.trim();
+  if(value!==''&&!/^[0-6]$/.test(value))return toast('⚠ Укажите целое число от 0 до 6');
+  const sensors=cfg.sensors.map(item=>{
+    if(item.id!==sid)return item;
+    const updated={...item},precision={...(item.precision||{})};
+    if(value==='')delete precision[attr];
+    else precision[attr]=Number(value);
+    if(Object.keys(precision).length)updated.precision=precision;
+    else delete updated.precision;
+    return updated;
+  });
+  const r=await POST('/api/config',{sensors});
+  if(!r){
+    cfg=await api('/api/config')||cfg;
+    render();
+    return toast('⚠ Ошибка сохранения точности');
+  }
+  cfg=await api('/api/config')||{...cfg,sensors};
+  loadTele();render();toast('✔ Точность сохранена');
 }
 /* Порядок атрибутов: клик «⇑» — атрибут становится верхней строкой карточки.
    Сохраняется в конфигурации датчика (sensors.json) и переживает перезагрузку;

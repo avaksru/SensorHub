@@ -53,6 +53,8 @@ public:
     std::map<std::string, SensorDataMap> latestReadings() const override;
     std::map<std::string, SensorTextDataMap> latestTextReadings() const override;
     std::vector<SensorConfig> configs() const override;
+    double roundForTelemetry(const std::string &sensor_id, const std::string &attribute,
+                             double value) const;
 
     const SensorSystemConfig &config() const { return cfg_; }
 

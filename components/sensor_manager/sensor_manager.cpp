@@ -354,6 +354,26 @@ std::vector<SensorConfig> SensorManager::configs() const {
     return cfg_.sensors;
 }
 
+double SensorManager::roundForTelemetry(const std::string &sensor_id,
+                                        const std::string &attribute,
+                                        double value) const {
+    int digits = SensorConfig::default_precision;
+    {
+        std::lock_guard<std::recursive_mutex> lock(mtx_);
+        for (const auto &cfg : cfg_.sensors) {
+            if (cfg.id != sensor_id) continue;
+            const auto it = cfg.precision.find(attribute);
+            if (it != cfg.precision.end()) digits = it->second;
+            break;
+        }
+    }
+    if (!std::isfinite(value) || digits < 0 || digits > SensorConfig::max_precision)
+        return value;
+    const double scale = std::pow(10.0, digits);
+    const double rounded = std::round(value * scale) / scale;
+    return rounded == 0.0 ? 0.0 : rounded;
+}
+
 static void polling_task(void *arg) {
     SensorManager *mgr = (SensorManager *)arg;
     for (;;) {

@@ -5,6 +5,7 @@
 #include "esp_log.h"
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
@@ -52,6 +53,11 @@ static cJSON *sensor_to_json(const SensorConfig &s) {
     if (!s.units.empty()) {
         cJSON *units = cJSON_AddObjectToObject(o, "units");
         for (auto &kv : s.units) cJSON_AddStringToObject(units, kv.first.c_str(), kv.second.c_str());
+    }
+    if (!s.precision.empty()) {
+        cJSON *precision = cJSON_AddObjectToObject(o, "precision");
+        for (const auto &kv : s.precision)
+            cJSON_AddNumberToObject(precision, kv.first.c_str(), kv.second);
     }
     if (!s.order.empty()) {
         cJSON *ord = cJSON_AddArrayToObject(o, "order");
@@ -146,6 +152,23 @@ esp_err_t config_store_sensors_from_json(const std::string &json, SensorSystemCo
             if ((v = cJSON_GetObjectItem(item, "units")) && cJSON_IsObject(v)) {
                 for (cJSON *uv = v->child; uv; uv = uv->next)
                     if (uv->string && cJSON_IsString(uv)) s.units[uv->string] = uv->valuestring;
+            }
+            v = cJSON_GetObjectItem(item, "precision");
+            if (v && !cJSON_IsObject(v)) {
+                cJSON_Delete(root);
+                return ESP_ERR_INVALID_ARG;
+            }
+            if (v) {
+                for (cJSON *pv = v->child; pv; pv = pv->next) {
+                    const double digits = pv->valuedouble;
+                    if (!pv->string || !pv->string[0] || !cJSON_IsNumber(pv) ||
+                        !std::isfinite(digits) || std::floor(digits) != digits ||
+                        digits < 0 || digits > SensorConfig::max_precision) {
+                        cJSON_Delete(root);
+                        return ESP_ERR_INVALID_ARG;
+                    }
+                    s.precision[pv->string] = static_cast<int>(digits);
+                }
             }
             if ((v = cJSON_GetObjectItem(item, "order")) && cJSON_IsArray(v)) {
                 for (cJSON *ov = v->child; ov; ov = ov->next)

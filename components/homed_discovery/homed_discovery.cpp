@@ -251,7 +251,11 @@ void homed_discovery_publish_layout() {
                 std::string unit = infer_unit(attr, cfg.units);
                 if (!unit.empty()) cJSON_AddStringToObject(opt, "unit", unit.c_str());
             }
-            if (numeric && !is_number) cJSON_AddNumberToObject(opt, "round", 1);
+            if (numeric && !is_number) {
+                const auto precision = cfg.precision.find(attr);
+                cJSON_AddNumberToObject(opt, "round",
+                    precision == cfg.precision.end() ? SensorConfig::default_precision : precision->second);
+            }
             if (!textual && !is_number) {
                 std::string cls = expose_class(attr);
                 if (!cls.empty()) cJSON_AddStringToObject(opt, "class", cls.c_str());
@@ -342,7 +346,8 @@ void homed_discovery_publish_telemetry() {
         }
 
         for (const auto &kv : data_map) {
-            cJSON_AddNumberToObject(sensor_obj, kv.first.c_str(), kv.second);
+            cJSON_AddNumberToObject(sensor_obj, kv.first.c_str(),
+                s_manager->roundForTelemetry(cfg.id, kv.first, kv.second));
             has_data = true;
         }
         auto text_it = text_readings.find(cfg.id);
@@ -372,7 +377,8 @@ void homed_discovery_publish_telemetry() {
             cJSON_AddItemToObject(root, "lua", o_lua);
         }
         cJSON_DeleteItemFromObject(o_lua, "last_pub_ago_s");
-        cJSON_AddNumberToObject(o_lua, "last_pub_ago_s", lua_runtime_last_pub_ago_s());
+        cJSON_AddNumberToObject(o_lua, "last_pub_ago_s",
+            s_manager->roundForTelemetry("lua", "last_pub_ago_s", lua_runtime_last_pub_ago_s()));
 
         char *str = cJSON_PrintUnformatted(root);
         if (str) {

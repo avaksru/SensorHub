@@ -6,6 +6,9 @@
 #include <map>
 
 struct SensorConfig {
+    static constexpr int default_precision = 2;
+    static constexpr int max_precision = 6;
+
     std::string id;
     std::string driver = "esp_iot";   // esp_iot | builtin (встроенный в кристалл) | onewire (1-Wire) | lua (скрипт) | virtual (виртуальный: INPUT — поле ввода, SWITCH — переключатель без GPIO)
     std::string type;
@@ -42,6 +45,7 @@ struct SensorConfig {
     int in_level = 1;                 // активный уровень: уровень на пине, означающий «ВКЛ» (до инверсии)
     int deb_ms = 50;                  // задержка антидребезга, мс
     std::map<std::string, std::string> units;  // атрибут -> единицы измерения (показ на «Сенсоры»: °C, %, kPa…)
+    std::map<std::string, int> precision;      // атрибут -> знаки после запятой в телеметрии (0..6)
     /* Порядок показа атрибутов на странице «Сенсоры»: перечисленные идут первыми
        (в заданном порядке), не перечисленные — следом по алфавиту (порядок std::map
        телеметрии). Задаётся кнопкой «⇑» на строке карточки. Пусто — только алфавит. */
