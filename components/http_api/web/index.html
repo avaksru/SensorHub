@@ -34,6 +34,8 @@ html{color-scheme:light dark;
     --box-shadow:0 1px 2px rgba(16,24,40,0.05),0 1px 1px rgba(16,24,40,0.03),inset 0 0 0 1px rgba(16,24,40,0.02);
     --color-success:#15803d;
     --color-warning:#0070f3;
+    --switch-off-track:#d6e6ff;
+    --switch-off-thumb:#0070f3;
     --color-caution:#f5a623;
     --color-error:#c50000;
     --border-radius:8px;
@@ -63,6 +65,8 @@ html[data-theme=dark]{color-scheme:dark;
     --box-shadow:0 1px 2px rgba(0,0,0,0.32),0 1px 1px rgba(0,0,0,0.2),inset 0 0 0 1px rgba(255,255,255,0.025);
     --color-success:#4ade80;
     --color-warning:#3b82f6;
+    --switch-off-track:#0e2242;
+    --switch-off-thumb:#3b82f6;
     --color-caution:#fbbf24;
     --color-error:#f87171;
     --logo-dark:url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAADfklEQVR4nO2bXU8TQRSGz5xdpLRVERMKRb6EC+mFiXeIV0Ylfvw+E34A/gAxxETjr0Al4StQSQ2BUIpYabe7663vW7OTveLi8Ny9u7MzQ8n5mDMz7ma1lso/9BxIP2m2Dqg/5+1O6UG++SQ0QOoZUMU4KsZRMU4Y57V5gr8OPQ1GRu6CXnq8CPrD+jpo5zSzQ3YRef8aFeOoGEfFOGFuD0AfhGmCD5TjOOrSrTLoTpJkB271GDnHeV+iQagYR8U4KsYJfQ0cmzgZoVOXK3VPqEGcxrn685l8kFD/12uBbFSMo2Kc0GfzAa+vqX1KC/CpyUnQ9XoddJKgzTMpvS8Wi6C73Qh0TO2dw/koOZGE/uUqxlExjopxXGFiAYwkpDjK6/GUbKpcHARde/gI9PTkPdC/2hegS8US6CBEt3R8dAx6b28X9MH+Ac1XMjOFiOofKsZRMY6KcdzQGPkAWn+ntD5XytUT8hlJ1AFdnZ4GXRkbx/4ps2idnoE+2NnCGZOP4LjfV0+g9wmNp2IcFeOoGMeVxh+AUSj7AFobLC49AT03OwP63eoqDuAC7I86TPviMrZ3ZLNz8/OgF2o10Gvv1/B7rlFe+wBExTgqxnFl8gH9cZX399GGp2bmQL95/RL025UVGtGz/0/7BMvLy6Dr9R+g9/f3QHcuL2m87LxAxTgqxlExTsg2z8vplN7HVAPc3doE/bmA9YFXL56D/vjpi2QNWBgcAH10fAK60TjMtPmU8g6htYvEWENUMY6KcVSME/aduaEGSYxPqjNY93dkxGetFug/0YTkOdTz9Bn6jI1v30GXh4dBT83eB7258RV0HCeZNU4V46gYR8U4YV8cHsA4PlwZBd3pYM3vpNEAnVIuXxkfy/QB7HNaF7hv8POQ4n67Dbo9WqHxqqBLxQLo7e0d0CrGUTGOinFCNsJuhPvvp5SLX7Z/g9YAc/dEMdfuUX/sI/hcYS/qZbYPb6CParVwH+GsiXuJhSE8l+iu9wYRFeOoGMcV6c5QQDW//1QISOFv6KjuPzCINtvtYh7BPuj2yB3Q580mTSe7zu+7JMR5h4pxVIyjYpww8P0mLvbYGB/mxe8jOtfnqH/u7rzZyqzjcxxP6XyCeO5AOT7vIMZRMY6KcULfFRxJ0UvEnhpikPMKj/eKD9cP+i4k8F4j3zfI9gkqxlExjl71BK6avw3oJo3WbHxQAAAAAElFTkSuQmCC)}
@@ -120,16 +124,21 @@ select option{background:var(--background-main);color:var(--color-main)}
 .sw input:checked+.tk{background:var(--color-warning)}
 .sw input:checked+.tk::after{left:14px}
 .sw input:focus-visible+.tk{box-shadow:0 0 0 2px var(--highlight-error)}
-/* Индикаторы-переключатели в модальных окнах — синяя тема */
-#amodal .tk,#smodal .tk,#redit .tk{background:rgba(0,112,243,0.18)}
-#amodal .tk::after,#smodal .tk::after,#redit .tk::after{background:var(--color-warning)}
+/* Компактные синие переключатели в модальных окнах */
+#amodal .sw,#amodal .it label.sw,#smodal .sw,#redit .sw{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:44px;cursor:pointer}
+#amodal .it label.sw{flex:0 0 auto;min-width:auto;gap:8px}
+#amodal .sw span,#smodal .sw span,#redit .sw span{line-height:1.35}
+#amodal .tk,#smodal .tk,#redit .tk{width:28px;height:14px;background:var(--switch-off-track)}
+#amodal .tk::after,#smodal .tk::after,#redit .tk::after{top:1px;left:1px;width:12px;height:12px;background:var(--switch-off-thumb);box-shadow:0 1px 3px rgba(0,0,0,.3)}
 #amodal .sw input:checked+.tk,#smodal .sw input:checked+.tk,#redit .sw input:checked+.tk{background:var(--color-warning)}
-#amodal .sw input:checked+.tk::after,#smodal .sw input:checked+.tk::after,#redit .sw input:checked+.tk::after{background:#fff;left:14px}
-.toggles{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:12px 18px;align-items:center}
+#amodal .sw input:checked+.tk::after,#smodal .sw input:checked+.tk::after,#redit .sw input:checked+.tk::after{left:15px;background:#fff}
+#amodal .sw input:focus-visible+.tk,#smodal .sw input:focus-visible+.tk,#redit .sw input:focus-visible+.tk{outline:2px solid var(--color-warning);outline-offset:2px;box-shadow:none}
+.toggles{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:0 18px;align-items:center}
 .toggles .sw{flex:0 0 100%;min-width:0;font-size:.8rem}
+#smodal .toggles .sw{min-height:40px}
 .tile .sw{display:flex;align-items:center;gap:8px;font-size:.72rem;color:var(--color-highlight);cursor:pointer}
 .tile .sw span{font-size:.72rem}
-.act{display:flex;gap:10px;flex-wrap:wrap;margin-top:16px}
+.act{display:flex;gap:10px;flex-wrap:wrap;margin-top:8px}
 .b{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:30px;padding:0 14px;border:1px solid var(--border-main);border-radius:var(--border-radius);font:inherit;font-size:.93rem;font-weight:600;text-transform:uppercase;color:var(--color-main);cursor:pointer;background:var(--background-shade);transition:.15s}
 .b:hover:enabled{background:var(--background-hover);color:var(--color-highlight)}
 .b:active{transform:scale(.97)}
@@ -187,7 +196,6 @@ html[data-theme=dark] .tile{background:var(--background-shade)}
 .tile .btns{gap:2px}
 .tile .edt,.tile .del{width:26px;height:26px;font-size:15px}
 .tile.editing{border-color:var(--color-warning)!important;background:var(--highlight-main)}
-.tile.off{opacity:.6}
 .kv{display:flex;justify-content:space-between;gap:10px;padding:3px 0;font-size:1.01rem}
 .kv span{color:var(--color-shade)}
 .kv span[data-u]{cursor:pointer;border-bottom:1px dashed var(--border-main)}
@@ -563,7 +571,6 @@ body.net-off #tiles{opacity:.55}
     <div class="toggles">
       <label id="prstLbl" class="sw" style="display:none"><span>Сохранять состояние (не потеряется при перезагрузке)</span><input type="checkbox" id="prst" checked><i class="tk"></i></label>
       <label id="homedLbl" class="sw" style="display:none"><span>Discovery HOMEd (проброс в HOMEd-custom)</span><input type="checkbox" id="homed"><i class="tk"></i></label>
-      <label class="sw"><span>Показывать показания на странице «Сенсоры»</span><input type="checkbox" id="shw" checked><i class="tk"></i></label>
     </div>
     <div class="act">
       <button class="b" id="add">✔ Сохранить</button>
@@ -785,10 +792,10 @@ function render(){
     :s.driver==='builtin'?'встроен в чип':H(s.bus)+' · '+H(s.i2c_addr)+` · ${H(s.sda_gpio)}/${H(s.scl_gpio)}`;
   T.innerHTML=cfg.sensors.length?cfg.sensors.map((s,i)=>{
     const uns=s.units&&Object.keys(s.units).length?' · '+H(Object.entries(s.units).map(([a,u])=>a+'='+u).join('  ')):'';
-    const meta=`<div class="me">${H(s.driver)} · ${H(TYPE_NAME[s.type]||s.type)} · ${det(s)} · ${s.poll_interval_ms} мс${uns}${s.show===false?' · скрыт':''}</div>`;
+    const meta=`<div class="me">${H(s.driver)} · ${H(TYPE_NAME[s.type]||s.type)} · ${det(s)} · ${s.poll_interval_ms} мс${uns}</div>`;
     let body;
     if(s.driver==='virtual'&&s.type==='INPUT'){
-      /* поле ввода — главный элемент карточки (работает и при show=false) */
+      /* поле ввода — главный элемент карточки */
       const vv=(vit[s.id]&&vit[s.id].text)||'';
       const hasNumericValue=typeof (tele[s.id]||{}).value==='number';
       body='<div class="kv vinrow"><input class="vin" data-v="'+H(s.id)+'" value="'+H(vv)+'" spellcheck="false" maxlength="64" placeholder="значение переменной"><button class="vset" data-v="'+H(s.id)+'" title="Записать значение">✔</button></div>'
@@ -811,10 +818,6 @@ function render(){
         +'<div class="kv"><span>Состояние</span><b>'+(running?'работает':'остановлен')+' · выход '+(state?'ВКЛ':'ВЫКЛ')+'</b></div>'
         +'<div class="act" style="margin-top:8px"><button class="b gh th-run" data-th="'+H(s.id)+'" data-run="'+(running?0:1)+'" style="min-height:28px">'+(running?'⏹ Остановить':'▶ Запустить')+'</button></div>'
         +'<div class="me">В Lua: <b>thermostat_set("'+H(s.id)+'", running, target, hysteresis)</b></div>';
-    }else if(s.show===false){
-      const numericAttrs=Object.entries(tele[s.id]||{}).filter(([,v])=>typeof v==='number');
-      const controls=numericAttrs.length?'<div class="kv"><span>Точность вывода</span><b>'+numericAttrs.map(([a])=>precisionButton(s,a)).join('')+'</b></div>':'';
-      body=controls+'<div class="me">Показания скрыты — датчик опрашивается и публикуется в MQTT</div>';
     }
     else{
       const uo=s.units||{};
@@ -830,7 +833,7 @@ function render(){
         return '<div class="kv"><span data-u data-s="'+H(s.id)+'" data-a="'+H(a)+'" title="Клик — задать единицы измерения">'+H(a)+'</span><b>'+(chartable?num(v,precisionFor(s,a)):H(v))+un+(chartable?precisionButton(s,a):'')+(es.length>1?'<button class="ord" data-top="1" data-s="'+H(s.id)+'" data-a="'+H(a)+'" title="Клик — показать атрибут первым">⇑</button>':'')+(chartable?'<button class="chart" data-s="'+H(s.id)+'" data-a="'+H(a)+'" title="График и запись истории">📈</button>':'')+'</b></div>'+(j===0&&chartable?'<canvas data-s="'+H(s.id)+'·'+H(a)+'"></canvas>':'');
       }).join('');
     }
-    return `<div class="tile${s.show===false?' off':''}${i===editI?' editing':''}"><h4><span class="nm">${H(s.id)}</span>${ctlBtn(s.id,tele)}<span class="btns"><button class="edt" data-i="${i}" title="Редактировать">✎</button><button class="del" data-i="${i}" title="Удалить">✕</button></span></h4>${meta}${body}</div>`;
+    return `<div class="tile${i===editI?' editing':''}"><h4><span class="nm">${H(s.id)}</span>${ctlBtn(s.id,tele)}<span class="btns"><button class="edt" data-i="${i}" title="Редактировать">✎</button><button class="del" data-i="${i}" title="Удалить">✕</button></span></h4>${meta}${body}</div>`;
   }).join(''):'<div class="empty">📡<br>Датчики не добавлены — нажмите «＋ Добавить датчик»</div>';
   /* восстановление фокуса и набранного текста после перерисовки (loadTele каждые 2 с) */
   if(keep){
@@ -894,7 +897,7 @@ async function formSensor(){
     }
     addrV=addrFmt(an);
   }
-  const o={id,driver:drvV,type:typV,bus:$('bus').value,sda_gpio:+$('sda').value||21,scl_gpio:+$('scl').value||22,i2c_addr:addrV,poll_interval_ms:+$('int').value||5000,show:$('shw').checked,homed_discovery:$('homed').checked};
+  const o={id,driver:drvV,type:typV,bus:$('bus').value,sda_gpio:+$('sda').value||21,scl_gpio:+$('scl').value||22,i2c_addr:addrV,poll_interval_ms:+$('int').value||5000,homed_discovery:$('homed').checked};
   const original=editI>=0?cfg.sensors[editI]:null;
   if(original&&original.precision)o.precision={...original.precision};
   if(GPIO_TYPES[o.type]){
@@ -998,7 +1001,6 @@ function startEdit(i){
   $('inLevel').value=String(s.in_level===0?0:1);
   $('inDeb').value=s.deb_ms==null?50:s.deb_ms;
   $('int').value=s.poll_interval_ms;
-  $('shw').checked=s.show!==false;
   $('prst').checked=!!s.persist;
   $('homed').checked=!!s.homed_discovery;
   $('vmin').value=Number.isFinite(s.min)?s.min:-100000;
@@ -1148,14 +1150,11 @@ async function loadTele(){
   if(nextTele)tele=nextTele;
   const nextVit=await api('/api/virtual');
   if(nextVit)vit=nextVit;   /* значения полей ввода INPUT / состояние SWITCH */
-  /* датчики с show=false опрашиваются (и публикуются в MQTT), но показания их
-     карточек на странице «Сенсоры» не выводятся. Спарклайн пополняется тоже здесь,
-     но только при ИЗМЕНЕНИИ значения: страница запрашивает телеметрию каждые 2 с,
-     а датчик отдаёт кэш раз в poll_interval — без проверки приходящий кэш рисовал
-     бы дубли точек (график двигался бы чаще опроса датчика и «съедал» историю).
-     Перерисовки при правке конфигурации историю не дублируют */
+  /* Спарклайн пополняется только при ИЗМЕНЕНИИ значения: страница запрашивает
+     телеметрию каждые 2 с, а датчик отдаёт кэш раз в poll_interval — без проверки
+     приходящий кэш рисовал бы дубли точек (график двигался бы чаще опроса датчика
+     и «съедал» историю). Перерисовки при правке конфигурации историю не дублируют */
   for(const s of cfg.sensors){
-    if(s.show===false)continue;
     const t=tele[s.id]||{};
     for(const a in t){
       if(typeof t[a]!=='number')continue;

@@ -63,8 +63,6 @@ static cJSON *sensor_to_json(const SensorConfig &s) {
         cJSON *ord = cJSON_AddArrayToObject(o, "order");
         for (auto &a : s.order) cJSON_AddItemToArray(ord, cJSON_CreateString(a.c_str()));
     }
-    /* пишем только отклонение от дефолта (true) — экономим место в sensors.json */
-    if (!s.show) cJSON_AddBoolToObject(o, "show", s.show);
     if (s.homed_discovery) cJSON_AddBoolToObject(o, "homed_discovery", s.homed_discovery);
     if (s.driver == "virtual" && s.type == "INPUT") {
         if (s.min != -100000.0) cJSON_AddNumberToObject(o, "min", s.min);
@@ -138,7 +136,6 @@ esp_err_t config_store_sensors_from_json(const std::string &json, SensorSystemCo
             if ((v = cJSON_GetObjectItem(item, "in_mode")) && cJSON_IsNumber(v)) s.in_mode = v->valueint;
             if ((v = cJSON_GetObjectItem(item, "in_level")) && cJSON_IsNumber(v)) s.in_level = v->valueint;
             if ((v = cJSON_GetObjectItem(item, "deb_ms")) && cJSON_IsNumber(v)) s.deb_ms = v->valueint;
-            if ((v = cJSON_GetObjectItem(item, "show")) && cJSON_IsBool(v)) s.show = cJSON_IsTrue(v);
             if ((v = cJSON_GetObjectItem(item, "persist")) && cJSON_IsBool(v)) s.persist = cJSON_IsTrue(v);
             if ((v = cJSON_GetObjectItem(item, "homed_discovery")) && cJSON_IsBool(v)) s.homed_discovery = cJSON_IsTrue(v);
             if ((v = cJSON_GetObjectItem(item, "min")) && cJSON_IsNumber(v)) s.min = v->valuedouble;
