@@ -10,7 +10,10 @@
 #include "mqtt_client.h"
 #include <cstdio>
 #include <cstring>
+#include <algorithm>
 #include <functional>
+#include <mutex>
+#include <vector>
 
 static const char *TAG = "mqtt_manager";
 #define MQTT_WATCHDOG_US (45LL * 1000000LL)  /* период контроля: если связи нет так долго — принудительное переподключение */
@@ -25,6 +28,8 @@ static esp_timer_handle_t s_watchdog = nullptr;
 static volatile bool s_net_up = false;    /* STA получила IP — брокеру есть куда соединяться */
 static volatile bool s_started = false;   /* клиент запущен (esp_mqtt_client_start выполнен) */
 static mqtt_message_cb_t s_message_cb;
+static std::mutex s_subscriptions_mtx;
+static std::vector<std::string> s_subscriptions;
 
 /* Идентификатор клиента MQTT = MAC-адрес Wi-Fi STA (12 hex-символов, напр. "A4CF1290B1C4").
    Гарантирует уникальность устройств на одном брокере без ручной настройки. */
@@ -55,6 +60,13 @@ static void event_handler(void *, esp_event_base_t, int32_t event_id, void *even
             s_reason[0] = '\0';
             s_last_transition_us = esp_timer_get_time();
             ESP_LOGI(TAG, "MQTT connected");
+            {
+                std::lock_guard<std::mutex> lock(s_subscriptions_mtx);
+                for (const auto &topic : s_subscriptions) {
+                    int msg_id = esp_mqtt_client_subscribe(s_client, topic.c_str(), 1);
+                    if (msg_id < 0) ESP_LOGW(TAG, "failed to restore subscription %s", topic.c_str());
+                }
+            }
             break;
         case MQTT_EVENT_DISCONNECTED:
             portENTER_CRITICAL(&s_connection_mux);
@@ -278,7 +290,13 @@ esp_err_t mqtt_manager_publish(const std::string &topic, const std::string &payl
 }
 
 esp_err_t mqtt_manager_subscribe(const std::string &topic) {
-    if (!s_client) return ESP_ERR_INVALID_STATE;
+    {
+        std::lock_guard<std::mutex> lock(s_subscriptions_mtx);
+        if (std::find(s_subscriptions.begin(), s_subscriptions.end(), topic) == s_subscriptions.end())
+            s_subscriptions.push_back(topic);
+    }
+    if (!s_client) return ESP_OK;
+    if (!s_connected) return ESP_OK;
     int msg_id = esp_mqtt_client_subscribe(s_client, topic.c_str(), 1);
     return (msg_id >= 0) ? ESP_OK : ESP_FAIL;
 }

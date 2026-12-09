@@ -227,6 +227,7 @@ esp_err_t LocalAutomation::load() {
     }
     cJSON_Delete(root);
     ESP_LOGI(TAG, "loaded %u automations", (unsigned)automations_.size());
+    subscribeMqttTriggers();
     return ESP_OK;
 }
 
@@ -293,11 +294,13 @@ esp_err_t LocalAutomation::updateAutomation(const std::string &json) {
     for (size_t i = 0; i < automations_.size(); i++) {
         if (automations_[i]->uuid == a->uuid) {
             automations_[i] = a;
+            subscribeMqttTriggers();
             ESP_LOGI(TAG, "automation '%s' updated", a->name.c_str());
             return save();
         }
     }
     automations_.push_back(a);
+    subscribeMqttTriggers();
     ESP_LOGI(TAG, "automation '%s' added", a->name.c_str());
     return save();
 }
@@ -371,15 +374,34 @@ void LocalAutomation::onMqttMessage(const std::string &topic, const std::string 
         return;
     }
 
-    bool startup = !mqttCache_.count(topic);
+    auto it = mqttCache_.find(topic);
+    bool startup = it == mqttCache_.end();
+    std::string oldPayload = startup ? "" : it->second;
     mqttCache_[topic] = payload;
-    handleTriggerMqtt(topic, payload, startup);
+    handleTriggerMqtt(topic, payload, startup, oldPayload);
 }
 
 void LocalAutomation::onMqttConnected() {
     if (!initialized_ || !subscribe_) return;
-    subscribe_(mqttTopic("command/" + serviceTopic()));
+    esp_err_t err = subscribe_(mqttTopic("command/" + serviceTopic()));
+    if (err != ESP_OK)
+        ESP_LOGW(TAG, "failed to subscribe to automation command topic: %s", esp_err_to_name(err));
+    subscribeMqttTriggers();
     publishStatus();
+}
+
+void LocalAutomation::subscribeMqttTriggers() {
+    if (!subscribe_) return;
+    for (const auto &automation : automations_) {
+        if (!automation->active) continue;
+        for (const auto &trigger : automation->triggers) {
+            if (!trigger->active || trigger->type != AutomationTrigger::Mqtt) continue;
+            esp_err_t err = subscribe_(trigger->topic);
+            if (err != ESP_OK)
+                ESP_LOGW(TAG, "[%s] failed to subscribe to MQTT trigger topic '%s': %s",
+                         automation->name.c_str(), trigger->topic.c_str(), esp_err_to_name(err));
+        }
+    }
 }
 
 void LocalAutomation::onSensorUpdate(const std::string &sensorId, const std::string &property, const AutomationValue &value) {
@@ -804,8 +826,8 @@ AutomationValue LocalAutomation::parsePattern(const std::string &str,
             value = it != states_.end() ? it->second.asString() : "";
         } else if (key == "mqtt") {
             size_t p2 = rest.find('|');
-            std::string topic = p2 == std::string::npos ? rest : rest.substr(0, p2);
-            std::string prop = p2 == std::string::npos ? "" : rest.substr(p2 + 1);
+            std::string topic = trim(p2 == std::string::npos ? rest : rest.substr(0, p2));
+            std::string prop = p2 == std::string::npos ? "" : trim(rest.substr(p2 + 1));
             auto it = mqttCache_.find(topic);
             value = it != mqttCache_.end() ? getProperty(it->second, prop).asString() : "";
         } else if (key == "triggerName") {
@@ -904,7 +926,16 @@ static AutomationValue getProperty(const std::string &json, const std::string &p
     if (property.empty()) return AutomationValue(json);
     cJSON *root = cJSON_Parse(json.c_str());
     if (!root) return AutomationValue(json);
-    cJSON *v = cJSON_GetObjectItem(root, property.c_str());
+    cJSON *v = root;
+    size_t start = 0;
+    while (v && start < property.size()) {
+        size_t end = property.find('.', start);
+        std::string key = property.substr(start, end == std::string::npos
+            ? std::string::npos : end - start);
+        v = key.empty() ? nullptr : cJSON_GetObjectItem(v, key.c_str());
+        if (end == std::string::npos) break;
+        start = end + 1;
+    }
     AutomationValue out = cjsonToValue(v);
     cJSON_Delete(root);
     return out;
@@ -1056,9 +1087,11 @@ void LocalAutomation::handleTriggerProperty(const std::string &endpoint, const s
             if (!property.empty() && t->property != property) continue;
 
             bool match = evalStatement(newValue, t->statement, oldValue);
-            if (!match && t->hold) {
-                t->pending = false;
-                t->holdStartUs = 0;
+            if (!match) {
+                if (t->hold) {
+                    t->pending = false;
+                    t->holdStartUs = 0;
+                }
                 continue;
             }
             if (t->hold) {
@@ -1077,7 +1110,8 @@ void LocalAutomation::handleTriggerProperty(const std::string &endpoint, const s
     }
 }
 
-void LocalAutomation::handleTriggerMqtt(const std::string &topic, const std::string &payload, bool startup) {
+void LocalAutomation::handleTriggerMqtt(const std::string &topic, const std::string &payload, bool startup,
+                                        const std::string &oldPayload) {
     if (!initialized_) return;
     std::lock_guard<std::recursive_mutex> lock(mtx_);
     int64_t now = esp_timer_get_time();
@@ -1088,12 +1122,13 @@ void LocalAutomation::handleTriggerMqtt(const std::string &topic, const std::str
             if (startup && !t->startup) continue;
             if (t->topic != topic) continue;
             AutomationValue newValue = getProperty(payload, t->property);
-            auto it = mqttCache_.find(topic);
-            AutomationValue oldValue = it != mqttCache_.end() ? getProperty(it->second, t->property) : AutomationValue();
+            AutomationValue oldValue = startup ? AutomationValue() : getProperty(oldPayload, t->property);
             bool match = evalStatement(newValue, t->statement, oldValue);
-            if (!match && t->hold) {
-                t->pending = false;
-                t->holdStartUs = 0;
+            if (!match) {
+                if (t->hold) {
+                    t->pending = false;
+                    t->holdStartUs = 0;
+                }
                 continue;
             }
             if (t->hold) {
@@ -1124,9 +1159,11 @@ void LocalAutomation::handleTriggerState(const std::string &name, const Automati
             AutomationValue oldValue = t->lastValue;
             t->lastValue = value;
             bool match = evalStatement(value, t->statement, oldValue);
-            if (!match && t->hold) {
-                t->pending = false;
-                t->holdStartUs = 0;
+            if (!match) {
+                if (t->hold) {
+                    t->pending = false;
+                    t->holdStartUs = 0;
+                }
                 continue;
             }
             if (t->hold) {
@@ -1269,7 +1306,11 @@ void LocalAutomation::runActions(const std::vector<std::shared_ptr<AutomationAct
                             : old.asNumber() - val.asNumber();
                         val = AutomationValue(v);
                     }
-                    control_(sid, val);
+                    if (!control_ || !control_(sid, val)) {
+                        ESP_LOGW(TAG, "property action failed to set %s/%s",
+                                 sid.c_str(), prop.c_str());
+                        break;
+                    }
                 }
                 if (publish_) {
                     cJSON *o = cJSON_CreateObject();

@@ -120,6 +120,11 @@ select option{background:var(--background-main);color:var(--color-main)}
 .sw input:checked+.tk{background:var(--color-warning)}
 .sw input:checked+.tk::after{left:14px}
 .sw input:focus-visible+.tk{box-shadow:0 0 0 2px var(--highlight-error)}
+/* Индикаторы-переключатели в модальных окнах — синяя тема */
+#amodal .tk,#smodal .tk,#redit .tk{background:rgba(0,112,243,0.18)}
+#amodal .tk::after,#smodal .tk::after,#redit .tk::after{background:var(--color-warning)}
+#amodal .sw input:checked+.tk,#smodal .sw input:checked+.tk,#redit .sw input:checked+.tk{background:var(--color-warning)}
+#amodal .sw input:checked+.tk::after,#smodal .sw input:checked+.tk::after,#redit .sw input:checked+.tk::after{background:#fff;left:14px}
 .toggles{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:12px 18px;align-items:center}
 .toggles .sw{flex:0 0 100%;min-width:0;font-size:.8rem}
 .tile .sw{display:flex;align-items:center;gap:8px;font-size:.72rem;color:var(--color-highlight);cursor:pointer}

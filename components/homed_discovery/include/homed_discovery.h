@@ -22,8 +22,10 @@ void homed_discovery_init(const SensorManager* manager, const HomedDiscoveryConf
    Вызывается при старте и при изменении конфигурации датчиков. */
 void homed_discovery_publish_layout();
 
-/* Публикация телеметрии (агрегированный JSON) в топик FD. */
-void homed_discovery_publish_telemetry();
+/* Публикация агрегированной телеметрии, если среди опрошенных датчиков
+   есть хотя бы один с публикуемыми данными в HOMEd. */
+void homed_discovery_publish_telemetry(
+    const std::map<std::string, SensorDataMap> &polled);
 
 /* Публикация доступности устройства (online/offline). */
 void homed_discovery_publish_availability(bool online);

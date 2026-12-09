@@ -72,14 +72,14 @@ extern "C" void app_main(void)
             mqtt_manager_publish(topic, payload);
         },
         [](const std::string &topic) {
-            mqtt_manager_subscribe(topic);
+            return mqtt_manager_subscribe(topic);
         },
         [](const std::string &id, const AutomationValue &value) {
-            if (value.type == AutomationValue::Bool)
-                manager.setControl(id, value.b ? 1 : 0);
-            else
-                manager.setControl(id, value.asNumber() != 0 ? 1 : 0);
-            return true;
+            if (value.type == AutomationValue::String && manager.setVirtualInput(id, value.asString()))
+                return true;
+            return manager.setControl(id, value.type == AutomationValue::Bool
+                ? (value.b ? 1 : 0)
+                : (value.asNumber() != 0 ? 1 : 0));
         },
         [](const std::string &id) -> AutomationValue {
             auto r = manager.latestReadings();
@@ -116,9 +116,10 @@ extern "C" void app_main(void)
     mqtt_manager_set_message_callback([] (const std::string &topic, const std::string &payload) {
         automation.onMqttMessage(topic, payload);
         homed_discovery_handle_mqtt(topic, payload);
+        lua_runtime_on_mqtt_message(topic, payload);
     });
 
-    sensor_manager_start_polling(&manager);
+    sensor_manager_start_polling(&manager, homed_discovery_publish_telemetry);
     automation.onStartup();
 
     ESP_LOGI(TAG, "Sensor hub started");

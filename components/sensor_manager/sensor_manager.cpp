@@ -374,17 +374,26 @@ double SensorManager::roundForTelemetry(const std::string &sensor_id,
     return rounded == 0.0 ? 0.0 : rounded;
 }
 
+struct PollingTaskArgs {
+    SensorManager *manager;
+    SensorPollCallback on_poll;
+};
+
+static PollingTaskArgs s_polling_task_args;
+
 static void polling_task(void *arg) {
-    SensorManager *mgr = (SensorManager *)arg;
+    PollingTaskArgs *args = (PollingTaskArgs *)arg;
     for (;;) {
         std::map<std::string, SensorDataMap> dummy;
         /* Каждый датчик опрашивается по своему poll_interval_ms; каждый
            фактический замер публикуется в лог (см. SensorManager::pollDue) */
-        mgr->pollDue(dummy);
+        args->manager->pollDue(dummy);
+        if (!dummy.empty() && args->on_poll) args->on_poll(dummy);
         vTaskDelay(pdMS_TO_TICKS(POLL_TICK_MS));
     }
 }
 
-void sensor_manager_start_polling(SensorManager *manager) {
-    xTaskCreate(polling_task, "sensor_poll", 4096, manager, 5, nullptr);
+void sensor_manager_start_polling(SensorManager *manager, SensorPollCallback on_poll) {
+    s_polling_task_args = {manager, on_poll};
+    xTaskCreate(polling_task, "sensor_poll", 4096, &s_polling_task_args, 5, nullptr);
 }

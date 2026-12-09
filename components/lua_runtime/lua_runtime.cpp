@@ -53,9 +53,11 @@ extern "C" {
 #include <ctime>
 #include <cmath>
 #include <map>
+#include <algorithm>
 #include <mutex>
 #include <string>
 #include <vector>
+#include <deque>
 
 static const char *TAG = "lua_runtime";
 
@@ -143,6 +145,19 @@ struct Cmd {
     EventGroupHandle_t done;   // только для CMD_TEST
 };
 
+struct LuaMqttMessage { std::string topic, payload; };
+static std::mutex s_mqtt_queue_mtx;
+static std::deque<LuaMqttMessage> s_mqtt_queue;
+static std::map<std::string, std::vector<std::string>> s_script_mqtt_topics;
+static void lua_runtime_on_mqtt(const std::string &topic, const std::string &payload) {
+    std::lock_guard<std::mutex> lock(s_mqtt_queue_mtx);
+    if (s_mqtt_queue.size() >= 16) s_mqtt_queue.pop_front();
+    s_mqtt_queue.push_back({topic, payload});
+}
+void lua_runtime_on_mqtt_message(const std::string &topic, const std::string &payload) {
+    lua_runtime_on_mqtt(topic, payload);
+}
+
 /* ------------------------------------------------------------------ */
 /* Хелпер: копирование строк в очередь команд                          */
 /* ------------------------------------------------------------------ */
@@ -217,6 +232,8 @@ static std::string compile_current_env(lua_State *L, const std::string &file,
    ВАЖНО: параметры по значению — при CMD_RELOAD вызов идёт по ссылкам
    на поля записей, а load_one перезаписывает саму запись (*sc = ScriptCtx()). */
 static void load_one(std::string id, std::string file, uint32_t interval_ms) {
+    s_script_mqtt_topics.erase(id);
+    s_current = id;
     ScriptCtx *sc = nullptr;
     for (auto &s : s_scripts) if (s.id == id) { sc = &s; break; }
     if (!sc) {
@@ -248,6 +265,7 @@ static void load_one(std::string id, std::string file, uint32_t interval_ms) {
         ESP_LOGW(TAG, "скрипт '%s' (%s): %s", id.c_str(), file.c_str(), err.c_str());
     }
     lua_settop(s_L, 0);
+    s_current = "?";
     {
         std::lock_guard<std::mutex> l(s_res_mtx);
         Res &r = s_results[id];
@@ -444,6 +462,20 @@ static int l_mqtt_publish(lua_State *L) {
 
 static int l_mqtt_connected(lua_State *L) {
     lua_pushboolean(L, mqtt_manager_status().connected);
+    return 1;
+}
+
+static int l_mqtt_subscribe(lua_State *L) {
+    const char *topic = luaL_checkstring(L, 1);
+    esp_err_t e = mqtt_manager_subscribe(topic);
+    if (e != ESP_OK) {
+        lua_pushnil(L);
+        lua_pushstring(L, esp_err_to_name(e));
+        return 2;
+    }
+    auto &topics = s_script_mqtt_topics[s_current];
+    if (std::find(topics.begin(), topics.end(), topic) == topics.end()) topics.emplace_back(topic);
+    lua_pushboolean(L, 1);
     return 1;
 }
 
@@ -1608,6 +1640,7 @@ static bool vm_open(void) {
     lua_register(s_L, "thermostat_set", l_thermostat_set);
     lua_register(s_L, "mqtt_publish", l_mqtt_publish);
     lua_register(s_L, "mqtt_connected", l_mqtt_connected);
+    lua_register(s_L, "mqtt_subscribe", l_mqtt_subscribe);
     lua_register(s_L, "gpio_mode", l_gpio_mode);
     lua_register(s_L, "gpio_read", l_gpio_read);
     lua_register(s_L, "gpio_write", l_gpio_write);
@@ -1693,6 +1726,7 @@ static void handle_cmd(const Cmd &c) {
             load_one(c.id, c.file, c.interval_ms);
             break;
         case CMD_DEL:
+            s_script_mqtt_topics.erase(c.id);
             for (size_t i = 0; i < s_scripts.size(); i++) {
                 if (s_scripts[i].id == c.id) {
                     s_scripts.erase(s_scripts.begin() + i);
@@ -1720,9 +1754,64 @@ static void handle_cmd(const Cmd &c) {
     }
 }
 
+static bool mqtt_topic_matches(const std::string &filter, const std::string &topic) {
+    size_t fi = 0, ti = 0;
+    while (fi < filter.size()) {
+        if (filter[fi] == '#') return fi + 1 == filter.size() && (fi == 0 || filter[fi - 1] == '/');
+        size_t fe = filter.find('/', fi), te = topic.find('/', ti);
+        if (fe == std::string::npos) fe = filter.size();
+        if (te == std::string::npos) te = topic.size();
+        if (!(fe == fi + 1 && filter[fi] == '+') && filter.compare(fi, fe - fi, topic, ti, te - ti) != 0) return false;
+        if (fe == filter.size()) return te == topic.size();
+        if (te == topic.size()) return false;
+        fi = fe + 1; ti = te + 1;
+    }
+    return ti == topic.size();
+}
+
+static void dispatch_mqtt_message(const LuaMqttMessage &msg) {
+    cJSON *json = cJSON_ParseWithLength(msg.payload.data(), msg.payload.size());
+    for (auto &sc : s_scripts) {
+        auto found = s_script_mqtt_topics.find(sc.id);
+        if (!sc.compiled || found == s_script_mqtt_topics.end()) continue;
+        bool matches = false;
+        for (const auto &filter : found->second) if (mqtt_topic_matches(filter, msg.topic)) { matches = true; break; }
+        if (!matches) continue;
+        lua_getfield(s_L, LUA_REGISTRYINDEX, REGKEY);
+        lua_getfield(s_L, -1, sc.id.c_str());
+        lua_getfield(s_L, -1, "on_mqtt_message");
+        /* Compatibility fallback for chunks whose _ENV assignment left hooks in _G. */
+        if (!lua_isfunction(s_L, -1)) {
+            lua_pop(s_L, 1);
+            lua_getglobal(s_L, "on_mqtt_message");
+        }
+        if (lua_isfunction(s_L, -1)) {
+            lua_pushlstring(s_L, msg.topic.data(), msg.topic.size());
+            lua_pushlstring(s_L, msg.payload.data(), msg.payload.size());
+            if (json) cjson_to_lua(s_L, json, 0); else lua_pushnil(s_L);
+            s_current = sc.id;
+            s_quota_end_us = esp_timer_get_time() + QUOTA_US;
+            if (lua_pcall(s_L, 3, 0, 0) != LUA_OK) {
+                const char *err = lua_tostring(s_L, -1);
+                ESP_LOGW(TAG, "%s on_mqtt_message: %s", sc.id.c_str(), err ? err : "Lua error");
+            }
+        }
+        lua_settop(s_L, 0);
+    }
+    s_current = "?";
+    if (json) cJSON_Delete(json);
+}
+
 static void lua_task_fn(void *) {
     int64_t next_tick_us = 0;
     for (;;) {
+        LuaMqttMessage mqtt_msg;
+        bool have_mqtt = false;
+        {
+            std::lock_guard<std::mutex> lock(s_mqtt_queue_mtx);
+            if (!s_mqtt_queue.empty()) { mqtt_msg = std::move(s_mqtt_queue.front()); s_mqtt_queue.pop_front(); have_mqtt = true; }
+        }
+        if (have_mqtt) dispatch_mqtt_message(mqtt_msg);
         Cmd c;
         if (xQueueReceive(s_cmd_q, &c, pdMS_TO_TICKS(20)) == pdPASS) {
             handle_cmd(c);

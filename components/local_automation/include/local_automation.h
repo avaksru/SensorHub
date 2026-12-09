@@ -86,7 +86,7 @@ struct Automation {
 class LocalAutomation {
 public:
     using MqttPublishCb = std::function<void(const std::string &topic, const std::string &payload, bool retain)>;
-    using MqttSubscribeCb = std::function<void(const std::string &topic)>;
+    using MqttSubscribeCb = std::function<esp_err_t(const std::string &topic)>;
     using ControlCb = std::function<bool(const std::string &id, const AutomationValue &value)>;
     using GetSensorCb = std::function<AutomationValue(const std::string &id)>;
     using ThermostatCb = std::function<bool(const std::string &id,
@@ -123,7 +123,8 @@ public:
     void handleTriggerProperty(const std::string &endpoint, const std::string &property,
                                const AutomationValue &oldValue, const AutomationValue &newValue,
                                bool startup);
-    void handleTriggerMqtt(const std::string &topic, const std::string &payload, bool startup);
+    void handleTriggerMqtt(const std::string &topic, const std::string &payload, bool startup,
+                           const std::string &oldPayload = std::string());
     void handleTriggerTime(int hour, int minute);
     void handleTriggerInterval(int secondsSinceMidnight);
 
@@ -168,6 +169,7 @@ private:
 
     void publishStatus();
     void publishEvent(const std::string &name, const std::string &event);
+    void subscribeMqttTriggers();
 
     std::string serviceTopic() const { return "automation/" + hostname_; }
     std::string mqttTopic(const std::string &sub) const { return topicPrefix_ + "/" + sub; }

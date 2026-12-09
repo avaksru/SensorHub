@@ -28,7 +28,7 @@ static std::string s_td_topic;
 static std::string s_state_topic;
 static std::string s_homed_cmd_topic;
 
-static esp_timer_handle_t s_telemetry_timer = nullptr;
+static esp_timer_handle_t s_service_timer = nullptr;
 static esp_timer_handle_t s_availability_timer = nullptr;
 static volatile bool s_layout_pending = true;
 static std::string s_text_layout_signature;
@@ -318,7 +318,8 @@ void homed_discovery_publish_layout() {
     s_layout_pending = false;
 }
 
-void homed_discovery_publish_telemetry() {
+void homed_discovery_publish_telemetry(
+    const std::map<std::string, SensorDataMap> &polled) {
     ensure_topics();
     if (!mqtt_connected()) return;
     if (!s_manager) return;
@@ -330,11 +331,13 @@ void homed_discovery_publish_telemetry() {
 
     cJSON *root = cJSON_CreateObject();
     bool has_data = false;
+    bool polled_has_data = false;
 
     for (const auto &cfg : configs) {
         if (!cfg.homed_discovery) continue;
         auto it = readings.find(cfg.id);
         if (it == readings.end()) continue;
+        const bool was_polled = polled.find(cfg.id) != polled.end();
 
         const SensorDataMap &data_map = it->second;
 
@@ -349,12 +352,14 @@ void homed_discovery_publish_telemetry() {
             cJSON_AddNumberToObject(sensor_obj, kv.first.c_str(),
                 s_manager->roundForTelemetry(cfg.id, kv.first, kv.second));
             has_data = true;
+            if (was_polled) polled_has_data = true;
         }
         auto text_it = text_readings.find(cfg.id);
         if (text_it != text_readings.end()) {
             for (const auto &kv : text_it->second) {
                 cJSON_AddStringToObject(sensor_obj, kv.first.c_str(), kv.second.c_str());
                 has_data = true;
+                if (was_polled) polled_has_data = true;
             }
         }
 
@@ -364,22 +369,12 @@ void homed_discovery_publish_telemetry() {
             if (virtual_state_get(cfg.id, raw)) {
                 cJSON_AddStringToObject(sensor_obj, "value", raw.c_str());
                 has_data = true;
+                if (was_polled) polled_has_data = true;
             }
         }
     }
 
-    if (has_data) {
-        /* Секция "lua": время (с) с последней публикации в MQTT из Lua-скрипта.
-           -1 — публикаций ещё не были. */
-        cJSON *o_lua = cJSON_GetObjectItem(root, "lua");
-        if (!o_lua) {
-            o_lua = cJSON_CreateObject();
-            cJSON_AddItemToObject(root, "lua", o_lua);
-        }
-        cJSON_DeleteItemFromObject(o_lua, "last_pub_ago_s");
-        cJSON_AddNumberToObject(o_lua, "last_pub_ago_s",
-            s_manager->roundForTelemetry("lua", "last_pub_ago_s", lua_runtime_last_pub_ago_s()));
-
+    if (has_data && polled_has_data) {
         char *str = cJSON_PrintUnformatted(root);
         if (str) {
             mqtt_manager_publish(s_fd_topic, str);
@@ -521,7 +516,7 @@ void homed_discovery_request_layout_republish() {
     s_layout_pending = true;
 }
 
-static void telemetry_timer_cb(void *arg) {
+static void service_timer_cb(void *arg) {
     (void)arg;
     if (mqtt_connected()) {
         if (!s_subscribed) {
@@ -534,7 +529,6 @@ static void telemetry_timer_cb(void *arg) {
                 ESP_LOGW(TAG, "failed to subscribe to %s: %s", s_td_topic.c_str(), esp_err_to_name(err));
             }
         }
-        homed_discovery_publish_telemetry();
         if (s_layout_pending) homed_discovery_publish_layout();
     } else {
         s_subscribed = false;
@@ -560,15 +554,15 @@ void homed_discovery_init(const SensorManager *manager, const HomedDiscoveryConf
 
     s_layout_pending = true;
 
-    esp_timer_create_args_t telemetry_args = {
-        .callback = telemetry_timer_cb,
+    esp_timer_create_args_t service_args = {
+        .callback = service_timer_cb,
         .arg = nullptr,
         .dispatch_method = ESP_TIMER_TASK,
-        .name = "homed_telemetry",
+        .name = "homed_service",
         .skip_unhandled_events = true,
     };
-    if (esp_timer_create(&telemetry_args, &s_telemetry_timer) == ESP_OK) {
-        esp_timer_start_periodic(s_telemetry_timer, 5000000);
+    if (esp_timer_create(&service_args, &s_service_timer) == ESP_OK) {
+        esp_timer_start_periodic(s_service_timer, 5000000);
     }
 
     esp_timer_create_args_t availability_args = {

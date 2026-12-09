@@ -73,6 +73,7 @@ private:
 
 class LocalAutomation;
 void sensor_manager_set_automation(LocalAutomation *automation);
-void sensor_manager_start_polling(SensorManager *manager);
+using SensorPollCallback = void (*)(const std::map<std::string, SensorDataMap> &polled);
+void sensor_manager_start_polling(SensorManager *manager, SensorPollCallback on_poll);
 
 #endif

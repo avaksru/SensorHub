@@ -29,6 +29,7 @@ struct LuaTestResult {
 /* Инициализация: создаёт VM, очередь команд и задачу-планировщик.
    Должна вызываться ДО init() адаптеров (их register уходит в очередь). */
 esp_err_t lua_runtime_init(ISensorDataSource *src);
+void lua_runtime_on_mqtt_message(const std::string &topic, const std::string &payload);
 
 /* Регистрация/снятие скрипта виртуального датчика (потокобезопасно, через очередь) */
 esp_err_t lua_runtime_register_script(const std::string &id, const std::string &file, uint32_t interval_ms);
