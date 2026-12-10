@@ -1831,13 +1831,31 @@ function propertyOptions(selEndpoint,selProperty){
     const selected=(sid===selEndpoint&&prop===selProperty)?' selected':'';
     opts+=`<option value="${H(sid)}|${H(prop)}"${selected}>${H(label)}</option>`;
   };
+  const added=new Object();
   for(const s of (cfg.sensors||[])){
     const t=tele[s.id]||{};
-    for(const p in t)add(s.id,p,s.id+' → '+p);
+    let hasAttr=false;
+    for(const p in t){add(s.id,p,s.id+' → '+p);hasAttr=true;}
+    /* виртуальные INPUT/SWITCH без числовых данных в tele — значение хранится в vit;
+       всё равно показываем сенсор с его основным атрибутом (value/state) */
+    if(!hasAttr && s.driver==='virtual'){
+      const attr=s.type==='SWITCH'?'state':'value';
+      const val=attr==='state'?((vit[s.id]||{}).text==='1'?1:0):(vit[s.id]||{}).num;
+      add(s.id,attr,s.id+' → '+attr+(val!==undefined&&val!==''?' = '+num(val,2):''));
+      hasAttr=true;
+    }
+    added[s.id]=1;
   }
+  /* сенсоры из tele, которых нет в cfg (внешние/легаси) */
   for(const sid in tele){
+    if(added[sid])continue;
     const t=tele[sid]||{};
     for(const p in t)add(sid,p,sid+' → '+p);
+  }
+  /* сенсоры из cfg без каких-либо данных — всё равно показываем в списке */
+  for(const s of (cfg.sensors||[])){
+    if(added[s.id])continue;
+    add(s.id,'',s.id);
   }
   if(!opts)opts='<option value="" disabled>нет данных — откройте вкладку «Сенсоры»</option>';
   return opts;
