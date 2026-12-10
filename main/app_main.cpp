@@ -105,7 +105,7 @@ extern "C" void app_main(void)
     ESP_ERROR_CHECK(wifi_manager_init());
     if (mqtt_manager_init() != ESP_OK) ESP_LOGW(TAG, "MQTT is disabled or failed to start");
 
-    /* HOMEd Discovery: публикация устройства и сенсоров в HOMEd-custom. */
+    /* HOMEd Discovery: публикация устройства и сенсоров в HOMEd-sensorhub. */
     homed_discovery_init(&manager);
     homed_discovery_set_control_callback([](const std::string &id, int value) {
         return manager.setControl(id, value);

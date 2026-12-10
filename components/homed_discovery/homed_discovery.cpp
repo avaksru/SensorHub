@@ -55,7 +55,7 @@ static void ensure_topics() {
     std::string prefix = s_topic_prefix;
     if (!prefix.empty() && prefix.back() == '/') prefix.pop_back();
 
-    std::string service = s_cfg.service_name.empty() ? "custom" : s_cfg.service_name;
+    std::string service = s_cfg.service_name.empty() ? "sensorhub" : s_cfg.service_name;
     s_device_name = make_device_name(s_cfg.device_name_prefix, s_chip_id);
     s_fd_topic = prefix + "/fd/" + service + "/" + s_device_id;
     s_td_topic = prefix + "/td/" + service + "/" + s_device_id;

@@ -1,5 +1,6 @@
 #include "local_automation.h"
 #include "storage_littlefs.h"
+#include "mqtt_manager.h"
 #include "lua_runtime.h"
 #include "esp_log.h"
 #include "esp_random.h"
@@ -24,6 +25,18 @@ static std::string uuid_new() {
     char out[33];
     for (int i = 0; i < 16; i++) snprintf(out + i * 2, 3, "%02x", buf[i]);
     return std::string(out);
+}
+
+/* Возвращает topic для публикации в формате HOMEd:
+   {topicPrefix}/td/{service}/{deviceId}, где service="sensorhub", deviceId=MAC.
+   Используется для Property-действий локальной автоматизации, чтобы публикация
+   выглядела так же, как и у остальных компонентов (homed_discovery и т.п.). */
+static std::string homedTdTopic(const std::string &topicPrefix,
+                                const std::string &endpoint) {
+    std::string prefix = topicPrefix;
+    if (!prefix.empty() && prefix.back() == '/') prefix.pop_back();
+    std::string deviceId = mqtt_manager_effective_client_id();
+    return prefix + "/td/sensorhub/" + deviceId;
 }
 
 static std::string stmtKey(AutomationStatement::Kind k) {
@@ -1347,7 +1360,8 @@ void LocalAutomation::runActions(const std::vector<std::shared_ptr<AutomationAct
                     char *s = cJSON_PrintUnformatted(o);
                     cJSON_Delete(o);
                     if (s) {
-                        publish_(mqttTopic("td/" + endpoint), s, false);
+                        std::string topic = homedTdTopic(topicPrefix_, endpoint);
+                        publish_(topic, s, false);
                         cJSON_free(s);
                     }
                 }

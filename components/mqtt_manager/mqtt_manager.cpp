@@ -193,7 +193,7 @@ esp_err_t mqtt_manager_init(void) {
     /* LWT: при нештатном отключении HOMEd увидит offline на state-топике устройства */
     std::string lwt_prefix = s_cfg.topic_prefix;
     if (!lwt_prefix.empty() && lwt_prefix.back() == '/') lwt_prefix.pop_back();
-    std::string lwt_topic = lwt_prefix + "/device/custom/" + s_cfg.client_id;
+    std::string lwt_topic = lwt_prefix + "/device/sensorhub/" + s_cfg.client_id;
 
     esp_mqtt_client_config_t c = {};
     c.broker.address.uri = s_cfg.uri.c_str();
@@ -252,7 +252,7 @@ esp_err_t mqtt_manager_apply(const MqttConfig &cfg) {
     /* LWT: при нештатном отключении HOMEd увидит offline на state-топике устройства */
     std::string lwt_prefix = cfg.topic_prefix;
     if (!lwt_prefix.empty() && lwt_prefix.back() == '/') lwt_prefix.pop_back();
-    std::string lwt_topic = lwt_prefix + "/device/custom/" + s_cfg.client_id;
+    std::string lwt_topic = lwt_prefix + "/device/sensorhub/" + s_cfg.client_id;
 
     esp_mqtt_client_config_t c = {};
     c.broker.address.uri = cfg.uri.c_str();

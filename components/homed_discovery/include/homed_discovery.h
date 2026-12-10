@@ -6,8 +6,8 @@
 #include <string>
 
 struct HomedDiscoveryConfig {
-    std::string homed_topic = "homed/custom";      // Топик HOMEd-custom для команд
-    std::string service_name = "custom";             // Имя сервиса HOMEd (сегмент в топиках fd/td)
+    std::string homed_topic = "homed/sensorhub";   // Топик HOMEd-sensorhub для команд
+    std::string service_name = "sensorhub";          // Имя сервиса HOMEd (сегмент в топиках fd/td)
     std::string device_name_prefix = "SensorHUB";  // Префикс имени устройства
     uint32_t availability_interval_ms = 30000;     // Интервал публикации online/offline
     uint32_t layout_republish_interval_ms = 60000; // Интервал перепубликации layout
