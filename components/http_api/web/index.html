@@ -302,8 +302,8 @@ body.net-off #tiles{opacity:.55}
       <div id="tiles" class="tiles"></div>
     </article>
     <article class="card">
-      <h2>Резервная копия (сенсоры + скрипты + графики)</h2>
-      <div class="me">Один JSON-файл: текущая настройка сенсоров, содержимое всех Lua-скриптов и подписки recorder. Импорт перезаписывает сенсоры и синхронизирует набор скриптов с файлом (лишние на устройстве будут удалены). WiFi/MQTT-пароли в файл не входят.</div>
+      <h2>Резервная копия (сенсоры + скрипты + графики + автоматизации)</h2>
+      <div class="me">Один JSON-файл: текущая настройка сенсоров, содержимое всех Lua-скриптов, подписки recorder и база автоматизаций. Импорт перезаписывает сенсоры, синхронизирует набор скриптов с файлом (лишние на устройстве будут удалены) и заменяет все автоматизации. WiFi/MQTT-пароли в файл не входят.</div>
       <div class="act">
         <button class="b" id="bkexp">Экспорт</button>
         <button class="b gh" id="bkimp">Импорт из файла…</button>
@@ -2245,7 +2245,7 @@ document.addEventListener('visibilitychange',()=>{
 });
 lwOpen();
 
-/* --- резервная копия: сенсоры + скрипты одним JSON-файлом --- */
+/* --- резервная копия: сенсоры + скрипты + графики + автоматизации одним JSON-файлом --- */
 $('bkexp').onclick=async()=>{
   const r=await api('/api/backup');
   if(!r)return toast('⚠ Не удалось выгрузить конфигурацию');
@@ -2265,18 +2265,21 @@ $('bkfin').onchange=async e=>{
   try{s=JSON.parse(await f.text())}catch(_){return toast('⚠ Файл не является корректным JSON')}
   if(!s||s.type!=='sensor_hub_config')return toast('⚠ Это не файл конфигурации Sensor Hub');
   const nsc=(Array.isArray(s.scripts)?s.scripts.length:0);
-  const sm=Array.isArray(s.scripts)?(nsc+' шт. из файла; лишние на устройстве будут удалены'):'без изменений (в файле нет массива scripts)';
-  if(!confirm('Применить конфигурацию из файла?\n\n· Сенсоры — перезапись настройками из файла\n· Скрипты — '+sm))return;
+  const sm=Array.isArray(s.scripts)?(nsc+' шт. из файла; лишние на устройстве будут удалены'):'без изменений';
+  const hasAuto=(s.automations && typeof s.automations==='object' && !Array.isArray(s.automations));
+  const am=hasAuto?(((s.automations.automations||[]).length)+' шт. из файла; текущие будут заменены'):'без изменений';
+  if(!confirm('Применить конфигурацию из файла?\n\n· Сенсоры — перезапись настройками из файла\n· Скрипты — '+sm+'\n· Автоматизации — '+am))return;
   $('bkstat').textContent='Импорт…';
   const r=await POST('/api/backup',s);
   if(r&&r.ok){
     let m='✔ Сенсоры восстановлены';
     if(r.scripts_touched)m+=', скриптов записано '+(r.scripts_written||0)+(r.scripts_removed?', удалено '+r.scripts_removed:'')+(r.scripts_failed?', ошибок '+r.scripts_failed:'');
-    $('bkstat').textContent=m;toast(m);cancelForm();bootSensors();scriptsLoad();
+    if(r.automations_touched)m+=', автоматизаций '+(r.automations?'восстановлено':'ошибка восстановления');
+    $('bkstat').textContent=m;toast(m);cancelForm();bootSensors();scriptsLoad();automationsLoad();
   }else{
-    const m='⚠ Ошибка импорта: '+(r?('сенсоры '+(r.sensors?'ок':'не восстановлены')+', скриптов записано '+(r.scripts_written||0)+', ошибок '+(r.scripts_failed||0)):'сервер отклонил файл');
+    const m='⚠ Ошибка импорта: '+(r?('сенсоры '+(r.sensors?'ок':'не восстановлены')+', скриптов записано '+(r.scripts_written||0)+', ошибок '+(r.scripts_failed||0)+', автоматизации '+(r.automations?'ок':'ошибка')):'сервер отклонил файл');
     $('bkstat').textContent=m;toast(m);
-    if(r)scriptsLoad();
+    if(r){scriptsLoad();automationsLoad();}
   }
 };
 

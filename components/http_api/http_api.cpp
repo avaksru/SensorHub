@@ -1718,6 +1718,16 @@ static esp_err_t backup_get_handler(httpd_req_t *req) {
         cJSON_AddNullToObject(o, "recorder");
     }
 
+    /* Автоматизации в backup */
+    if (s_automation) {
+        std::string aj = s_automation->getDatabaseJson();
+        cJSON *ao = cJSON_Parse(aj.c_str());
+        if (ao) cJSON_AddItemToObject(o, "automations", ao);
+        else cJSON_AddNullToObject(o, "automations");
+    } else {
+        cJSON_AddNullToObject(o, "automations");
+    }
+
     char *str = cJSON_PrintUnformatted(o);
     httpd_resp_set_type(req, "application/json");
     esp_err_t r = httpd_resp_send(req, str, strlen(str));
@@ -1820,13 +1830,33 @@ static esp_err_t backup_post_handler(httpd_req_t *req) {
         }
     }
 
+    /* 4. Автоматизации: если есть в backup — полная замена базы */
+    bool automations_touched = false;
+    bool automations_ok = true;
+    cJSON *jauto = cJSON_GetObjectItem(root, "automations");
+    if (cJSON_IsObject(jauto)) {
+        automations_touched = true;
+        char *as = cJSON_PrintUnformatted(jauto);
+        if (as) {
+            if (s_automation) {
+                if (s_automation->setDatabaseJson(as) != ESP_OK) automations_ok = false;
+            } else {
+                automations_ok = false;
+            }
+            cJSON_free(as);
+        }
+    }
+
     cJSON *res = cJSON_CreateObject();
-    cJSON_AddBoolToObject(res, "ok", sensors_ok && (!touch_scripts || failed == 0));
+    cJSON_AddBoolToObject(res, "ok", sensors_ok && (!touch_scripts || failed == 0) && automations_ok);
     cJSON_AddBoolToObject(res, "sensors", sensors_ok);
     cJSON_AddBoolToObject(res, "scripts_touched", touch_scripts);
     cJSON_AddNumberToObject(res, "scripts_written", written);
     cJSON_AddNumberToObject(res, "scripts_removed", removed);
     cJSON_AddNumberToObject(res, "scripts_failed", failed);
+    cJSON_AddBoolToObject(res, "automations_touched", automations_touched);
+    cJSON_AddBoolToObject(res, "automations", automations_ok);
+    cJSON_AddBoolToObject(res, "recorder", recorder_ok);
     char *str = cJSON_PrintUnformatted(res);
     httpd_resp_set_type(req, "application/json");
     esp_err_t r = httpd_resp_send(req, str, strlen(str));

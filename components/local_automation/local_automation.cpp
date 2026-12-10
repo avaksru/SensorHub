@@ -251,6 +251,35 @@ esp_err_t LocalAutomation::save() {
     return ret;
 }
 
+esp_err_t LocalAutomation::setDatabaseJson(const std::string &json) {
+    cJSON *root = cJSON_Parse(json.c_str());
+    if (!root) return ESP_ERR_INVALID_ARG;
+
+    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    automations_.clear();
+    cJSON *automations = cJSON_GetObjectItem(root, "automations");
+    if (cJSON_IsArray(automations)) {
+        for (cJSON *it = automations->child; it; it = it->next) {
+            auto a = parseAutomation(it);
+            if (a) automations_.push_back(a);
+        }
+    }
+
+    states_.clear();
+    cJSON *states = cJSON_GetObjectItem(root, "states");
+    if (cJSON_IsObject(states)) {
+        for (cJSON *it = states->child; it; it = it->next) {
+            if (it->string) states_[it->string] = cjsonToValue(it);
+        }
+    }
+
+    cJSON_Delete(root);
+    ESP_LOGI(TAG, "restored %u automations", (unsigned)automations_.size());
+    mqttCache_.clear();
+    subscribeMqttTriggers();
+    return save();
+}
+
 esp_err_t LocalAutomation::clear() {
     std::lock_guard<std::recursive_mutex> lock(mtx_);
     automations_.clear();

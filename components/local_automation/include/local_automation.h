@@ -106,6 +106,7 @@ public:
     esp_err_t clear();
 
     std::string getDatabaseJson() const;
+    esp_err_t setDatabaseJson(const std::string &json);
     esp_err_t updateAutomation(const std::string &json);
     esp_err_t removeAutomation(const std::string &uuid);
     esp_err_t updateState(const std::string &name, const AutomationValue &value);
