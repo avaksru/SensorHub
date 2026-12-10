@@ -30,6 +30,10 @@
 #include "esp_netif_sntp.h"
 #include "time_sync.h"
 #include "cJSON.h"
+#include "wifi_manager.h"
+
+#include "esp_http_client.h"
+#include "esp_crt_bundle.h"
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -479,6 +483,259 @@ static int l_mqtt_subscribe(lua_State *L) {
     lua_pushboolean(L, 1);
     return 1;
 }
+
+/* ------------------------------------------------------------------ */
+/* HTTP/HTTPS: синхронные GET/POST из Lua-скриптов.                   */
+/* Используется esp_http_client + mbedtls (crt bundle). Вызов блокирует */
+/* lua-задачу, поэтому подходит для редких запросов (погода, API и т.п.).*/
+/* ------------------------------------------------------------------ */
+
+/* RFC 3986 unreserved: A-Z a-z 0-9 - _ . ~. Пробел кодируется как %20. */
+static std::string url_encode(const std::string &value) {
+    std::string escaped;
+    escaped.reserve(value.size() * 3);
+    for (unsigned char c : value) {
+        if (isalnum(c) || c == '-' || c == '_' || c == '.' || c == '~') {
+            escaped += static_cast<char>(c);
+        } else {
+            char buf[8];
+            snprintf(buf, sizeof(buf), "%%%02X", c);
+            escaped += buf;
+        }
+    }
+    return escaped;
+}
+
+static int l_url_encode(lua_State *L) {
+    size_t len = 0;
+    const char *s = luaL_checklstring(L, 1, &len);
+    std::string encoded = url_encode(std::string(s, len));
+    lua_pushlstring(L, encoded.c_str(), encoded.size());
+    return 1;
+}
+
+static int l_wifi_connected(lua_State *L) {
+    lua_pushboolean(L, wifi_manager_status().sta_connected);
+    return 1;
+}
+
+struct HttpCtx {
+    std::string body;
+    size_t max_size = 16384;
+    bool truncated = false;
+};
+
+static esp_err_t lua_http_event(esp_http_client_event_t *evt) {
+    if (evt->event_id == HTTP_EVENT_ON_DATA && evt->data && evt->data_len > 0) {
+        HttpCtx *ctx = static_cast<HttpCtx *>(evt->user_data);
+        size_t avail = 0;
+        if (ctx->body.size() < ctx->max_size) avail = ctx->max_size - ctx->body.size();
+        size_t to_copy = evt->data_len < (int)avail ? evt->data_len : avail;
+        if (to_copy > 0) {
+            ctx->body.append(static_cast<const char *>(evt->data), to_copy);
+        }
+        if (to_copy < (size_t)evt->data_len) ctx->truncated = true;
+    }
+    return ESP_OK;
+}
+
+
+
+static void parse_http_options(lua_State *L, int opts_idx,
+                               int &timeout_ms, size_t &max_size,
+                               bool &follow_redirects, int &max_redirects,
+                               std::vector<std::pair<std::string, std::string>> &headers) {
+    if (!lua_istable(L, opts_idx)) return;
+    lua_getfield(L, opts_idx, "timeout_ms");
+    if (lua_isnumber(L, -1)) timeout_ms = (int)lua_tointeger(L, -1);
+    lua_pop(L, 1);
+
+    lua_getfield(L, opts_idx, "max_size");
+    if (lua_isnumber(L, -1)) max_size = (size_t)lua_tointeger(L, -1);
+    lua_pop(L, 1);
+
+    lua_getfield(L, opts_idx, "follow_redirects");
+    if (lua_isboolean(L, -1)) follow_redirects = lua_toboolean(L, -1);
+    lua_pop(L, 1);
+
+    lua_getfield(L, opts_idx, "max_redirects");
+    if (lua_isnumber(L, -1)) max_redirects = (int)lua_tointeger(L, -1);
+    lua_pop(L, 1);
+
+    lua_getfield(L, opts_idx, "headers");
+    if (lua_istable(L, -1)) {
+        lua_pushnil(L);
+        while (lua_next(L, -2) != 0) {
+            if (lua_type(L, -2) == LUA_TSTRING && lua_isstring(L, -1)) {
+                headers.emplace_back(lua_tostring(L, -2), lua_tostring(L, -1));
+            }
+            lua_pop(L, 1);
+        }
+    }
+    lua_pop(L, 1);
+}
+
+static int l_http_get(lua_State *L) {
+    const char *url = luaL_checkstring(L, 1);
+    if (!url || !*url) return luaL_argerror(L, 1, "URL пустой");
+
+    WifiStatus st = wifi_manager_status();
+    if (!st.sta_connected) {
+        lua_pushnil(L);
+        lua_pushnil(L);
+        lua_pushstring(L, "WiFi STA не подключена");
+        return 3;
+    }
+
+    int timeout_ms = 8000;
+    size_t max_size = 16384;
+    bool follow_redirects = true;
+    int max_redirects = 5;
+    std::vector<std::pair<std::string, std::string>> headers;
+    parse_http_options(L, 2, timeout_ms, max_size, follow_redirects, max_redirects, headers);
+
+    if (timeout_ms < 1000) timeout_ms = 1000;
+    if (timeout_ms > 60000) timeout_ms = 60000;
+    if (max_size < 256) max_size = 256;
+    if (max_size > 65536) max_size = 65536;
+
+    HttpCtx ctx;
+    ctx.max_size = max_size;
+
+    esp_http_client_config_t cfg = {};
+    cfg.url = url;
+    cfg.method = HTTP_METHOD_GET;
+    cfg.timeout_ms = timeout_ms;
+    cfg.buffer_size = 4096;
+    cfg.buffer_size_tx = 1024;
+    cfg.event_handler = lua_http_event;
+    cfg.user_data = &ctx;
+    cfg.max_redirection_count = follow_redirects ? max_redirects : 0;
+    cfg.disable_auto_redirect = !follow_redirects;
+#ifdef CONFIG_MBEDTLS_CERTIFICATE_BUNDLE
+    cfg.crt_bundle_attach = esp_crt_bundle_attach;
+#endif
+
+    /* Продлеваем окно watchdog на время блокирующего сетевого вызова. */
+    s_quota_end_us = esp_timer_get_time() + (int64_t)timeout_ms * 1000 + 500 * 1000;
+
+    esp_http_client_handle_t client = esp_http_client_init(&cfg);
+    if (!client) {
+        lua_pushnil(L);
+        lua_pushnil(L);
+        lua_pushstring(L, "esp_http_client_init failed");
+        return 3;
+    }
+    for (auto &h : headers) {
+        esp_http_client_set_header(client, h.first.c_str(), h.second.c_str());
+    }
+
+    esp_err_t err = esp_http_client_perform(client);
+    int status = 0;
+    if (err == ESP_OK) status = esp_http_client_get_status_code(client);
+    esp_http_client_cleanup(client);
+
+    if (err != ESP_OK) {
+        lua_pushnil(L);
+        lua_pushnil(L);
+        lua_pushstring(L, esp_err_to_name(err));
+        return 3;
+    }
+
+    lua_pushlstring(L, ctx.body.data(), ctx.body.size());
+    lua_pushinteger(L, status);
+    if (ctx.truncated) {
+        lua_pushstring(L, "response truncated");
+    } else if (status < 200 || status >= 300) {
+        lua_pushstring(L, "HTTP error");
+    } else {
+        lua_pushnil(L);
+    }
+    return 3;
+}
+static int l_http_post(lua_State *L) {
+    const char *url = luaL_checkstring(L, 1);
+    if (!url || !*url) return luaL_argerror(L, 1, "URL пустой");
+    size_t body_len = 0;
+    const char *body = luaL_checklstring(L, 2, &body_len);
+
+    WifiStatus st = wifi_manager_status();
+    if (!st.sta_connected) {
+        lua_pushnil(L);
+        lua_pushnil(L);
+        lua_pushstring(L, "WiFi STA не подключена");
+        return 3;
+    }
+
+    int timeout_ms = 8000;
+    size_t max_size = 16384;
+    bool follow_redirects = true;
+    int max_redirects = 5;
+    std::vector<std::pair<std::string, std::string>> headers;
+    parse_http_options(L, 3, timeout_ms, max_size, follow_redirects, max_redirects, headers);
+
+    if (timeout_ms < 1000) timeout_ms = 1000;
+    if (timeout_ms > 60000) timeout_ms = 60000;
+    if (max_size < 256) max_size = 256;
+    if (max_size > 65536) max_size = 65536;
+
+    HttpCtx ctx;
+    ctx.max_size = max_size;
+
+    esp_http_client_config_t cfg = {};
+    cfg.url = url;
+    cfg.method = HTTP_METHOD_POST;
+    cfg.timeout_ms = timeout_ms;
+    cfg.buffer_size = 4096;
+    cfg.buffer_size_tx = 1024;
+    cfg.event_handler = lua_http_event;
+    cfg.user_data = &ctx;
+    cfg.max_redirection_count = follow_redirects ? max_redirects : 0;
+    cfg.disable_auto_redirect = !follow_redirects;
+#ifdef CONFIG_MBEDTLS_CERTIFICATE_BUNDLE
+    cfg.crt_bundle_attach = esp_crt_bundle_attach;
+#endif
+
+    s_quota_end_us = esp_timer_get_time() + (int64_t)timeout_ms * 1000 + 500 * 1000;
+
+    esp_http_client_handle_t client = esp_http_client_init(&cfg);
+    if (!client) {
+        lua_pushnil(L);
+        lua_pushnil(L);
+        lua_pushstring(L, "esp_http_client_init failed");
+        return 3;
+    }
+    for (auto &h : headers) {
+        esp_http_client_set_header(client, h.first.c_str(), h.second.c_str());
+    }
+    esp_http_client_set_post_field(client, body, (int)body_len);
+
+    esp_err_t err = esp_http_client_perform(client);
+    int status = 0;
+    if (err == ESP_OK) status = esp_http_client_get_status_code(client);
+    esp_http_client_cleanup(client);
+
+    if (err != ESP_OK) {
+        lua_pushnil(L);
+        lua_pushnil(L);
+        lua_pushstring(L, esp_err_to_name(err));
+        return 3;
+    }
+
+    lua_pushlstring(L, ctx.body.data(), ctx.body.size());
+    lua_pushinteger(L, status);
+    if (ctx.truncated) {
+        lua_pushstring(L, "response truncated");
+    } else if (status < 200 || status >= 300) {
+        lua_pushstring(L, "HTTP error");
+    } else {
+        lua_pushnil(L);
+    }
+    return 3;
+}
+
+
+
 
 /* ------------------------------------------------------------------ */
 /* GPIO: white-list gpio_map + защита пинов, занятых I2C-датчиками      */
@@ -1664,6 +1921,12 @@ static bool vm_open(void) {
     lua_register(s_L, "rgb_effect", l_rgb_effect);
     lua_register(s_L, "rgb_power", l_rgb_power);
     lua_register(s_L, "rgb_state", l_rgb_state);
+    lua_register(s_L, "http_get", l_http_get);
+    lua_register(s_L, "http_post", l_http_post);
+    lua_register(s_L, "url_encode", l_url_encode);
+    lua_register(s_L, "wifi_connected", l_wifi_connected);
+
+
 
     /* Таблица окружений в реестре VM */
     lua_newtable(s_L);
