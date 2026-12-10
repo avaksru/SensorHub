@@ -34,6 +34,7 @@ static volatile bool s_layout_pending = true;
 static std::string s_text_layout_signature;
 static bool s_text_layout_signature_initialized = false;
 static volatile bool s_subscribed = false;
+static volatile bool s_mqtt_was_connected = false;  // для детектирования перехода disconnected -> connected
 static homed_virtual_input_cb_t s_virtual_input_cb;
 
 static std::string make_device_name(const std::string &prefix, const std::string &chip_id) {
@@ -384,9 +385,9 @@ void homed_discovery_publish_telemetry(
     cJSON_Delete(root);
 }
 
-void homed_discovery_publish_availability(bool online) {
+void homed_discovery_publish_availability(bool online, bool retain) {
     ensure_topics();
-    mqtt_manager_publish(s_state_topic, online ? "{\"status\":\"online\"}" : "{\"status\":\"offline\"}");
+    mqtt_manager_publish(s_state_topic, online ? "{\"status\":\"online\"}" : "{\"status\":\"offline\"}", retain);
 }
 
 void homed_discovery_handle_mqtt(const std::string &topic, const std::string &payload) {
@@ -518,33 +519,45 @@ void homed_discovery_request_layout_republish() {
 
 static void service_timer_cb(void *arg) {
     (void)arg;
-    if (mqtt_connected()) {
+    bool connected = mqtt_connected();
+
+    // Детектируем переход disconnected -> connected (включая переподключение)
+    bool just_connected = connected && !s_mqtt_was_connected;
+
+    if (connected) {
         if (!s_subscribed) {
             esp_err_t err = mqtt_manager_subscribe(s_td_topic);
             if (err == ESP_OK) {
                 s_subscribed = true;
-                /* При первом подключении MQTT annunciруем устройство онлайн */
-                homed_discovery_publish_availability(true);
+                /* При подключении/переподключении MQTT публикуем online с retain=1 */
+                homed_discovery_publish_availability(true, true);
             } else {
                 ESP_LOGW(TAG, "failed to subscribe to %s: %s", s_td_topic.c_str(), esp_err_to_name(err));
             }
+        } else if (just_connected) {
+            // Уже подписаны, но это переподключение — публикуем online с retain=1
+            homed_discovery_publish_availability(true, true);
         }
         if (s_layout_pending) homed_discovery_publish_layout();
     } else {
         s_subscribed = false;
-        homed_discovery_publish_availability(false);
+        homed_discovery_publish_availability(false, false);
     }
+    s_mqtt_was_connected = connected;
 }
 
 static void availability_timer_cb(void *arg) {
     (void)arg;
-    if (mqtt_connected()) {
-        homed_discovery_publish_availability(true);
+    bool connected = mqtt_connected();
+
+    if (connected) {
+        // Периодическая публикация online УБРАНА — публикуем только layout если нужно
         if (s_layout_pending) homed_discovery_publish_layout();
     } else {
         s_subscribed = false;
-        homed_discovery_publish_availability(false);
+        homed_discovery_publish_availability(false, false);
     }
+    s_mqtt_was_connected = connected;
 }
 
 void homed_discovery_init(const SensorManager *manager, const HomedDiscoveryConfig &cfg) {

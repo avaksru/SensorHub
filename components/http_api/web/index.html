@@ -1846,12 +1846,8 @@ function propertyOptions(selEndpoint,selProperty){
     }
     added[s.id]=1;
   }
-  /* сенсоры из tele, которых нет в cfg (внешние/легаси) */
-  for(const sid in tele){
-    if(added[sid])continue;
-    const t=tele[sid]||{};
-    for(const p in t)add(sid,p,sid+' → '+p);
-  }
+  /* сенсоры из tele, которых нет в cfg (внутренние/внешние) — не показываем
+     в списке автоматизации: только сенсоры из пользовательской конфигурации */
   /* сенсоры из cfg без каких-либо данных — всё равно показываем в списке */
   for(const s of (cfg.sensors||[])){
     if(added[s.id])continue;

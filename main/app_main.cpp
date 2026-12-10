@@ -69,7 +69,7 @@ extern "C" void app_main(void)
     }
     automation.init(host, mqtt_cfg.topic_prefix,
         [](const std::string &topic, const std::string &payload, bool retain) {
-            mqtt_manager_publish(topic, payload);
+            mqtt_manager_publish(topic, payload, retain);
         },
         [](const std::string &topic) {
             return mqtt_manager_subscribe(topic);

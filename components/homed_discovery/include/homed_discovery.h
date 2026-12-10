@@ -27,8 +27,9 @@ void homed_discovery_publish_layout();
 void homed_discovery_publish_telemetry(
     const std::map<std::string, SensorDataMap> &polled);
 
-/* Публикация доступности устройства (online/offline). */
-void homed_discovery_publish_availability(bool online);
+/* Публикация доступности устройства (online/offline).
+   retain — установить флаг retain (обычно true только для online при подключении). */
+void homed_discovery_publish_availability(bool online, bool retain = false);
 
 /* Обработка входящих MQTT сообщений на control топике (TD).
    Парсит JSON и вызывает control_callback для каждого ключа. */

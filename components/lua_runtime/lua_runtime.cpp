@@ -443,12 +443,13 @@ static int l_thermostat_set(lua_State *L) {
     return 1;
 }
 
-/* mqtt_publish(topic, payload); payload по умолчанию "" */
+/* mqtt_publish(topic, payload, retain?); payload по умолчанию "", retain по умолчанию false */
 static int l_mqtt_publish(lua_State *L) {
     const char *topic = luaL_checkstring(L, 1);
     size_t len = 0;
     const char *payload = luaL_optlstring(L, 2, "", &len);
-    esp_err_t e = mqtt_manager_publish(topic, std::string(payload, len));
+    bool retain = lua_toboolean(L, 3);
+    esp_err_t e = mqtt_manager_publish(topic, std::string(payload, len), retain);
     if (e != ESP_OK) {
         lua_pushnil(L);
         lua_pushstring(L, esp_err_to_name(e));

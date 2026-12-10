@@ -19,7 +19,7 @@ const std::string &mqtt_manager_effective_client_id(void);
 
 esp_err_t mqtt_manager_init(void);
 esp_err_t mqtt_manager_apply(const MqttConfig &cfg);
-esp_err_t mqtt_manager_publish(const std::string &topic, const std::string &payload);
+esp_err_t mqtt_manager_publish(const std::string &topic, const std::string &payload, bool retain = false);
 esp_err_t mqtt_manager_subscribe(const std::string &topic);
 MqttStatus mqtt_manager_status(void);
 

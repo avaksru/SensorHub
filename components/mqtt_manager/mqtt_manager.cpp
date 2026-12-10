@@ -283,9 +283,9 @@ esp_err_t mqtt_manager_apply(const MqttConfig &cfg) {
     return ESP_OK;
 }
 
-esp_err_t mqtt_manager_publish(const std::string &topic, const std::string &payload) {
+esp_err_t mqtt_manager_publish(const std::string &topic, const std::string &payload, bool retain) {
     if (!s_client) return ESP_ERR_INVALID_STATE;
-    int msg_id = esp_mqtt_client_publish(s_client, topic.c_str(), payload.c_str(), payload.size(), 1, 0);
+    int msg_id = esp_mqtt_client_publish(s_client, topic.c_str(), payload.c_str(), payload.size(), 1, retain ? 1 : 0);
     return (msg_id >= 0) ? ESP_OK : ESP_FAIL;
 }
 
