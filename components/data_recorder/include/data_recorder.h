@@ -13,12 +13,14 @@
    Хранит историю числовых параметров сенсоров в LittleFS (раздел storage),
    который не переписывается при OTA-обновлении.
 
-   Для каждого параметра (sensorId + attr) создаётся два ring-buffer файла:
+   Для каждого параметра (sensorId + attr) создаётся три ring-buffer файла:
      - *_raw.bin   — точные точки, по умолчанию 1440 точек (~1 сутки при debounce)
      - *_hour.bin  — часовые агрегаты avg/min/max, по умолчанию 720 точек (~30 дней)
+     - *_day.bin   — суточные агрегаты avg/min/max, 365 точек (~1 год)
 
    Запись в raw: периодический таймер проверяет debounce и threshold.
    Часовая агрегация: раз в час по сырым точкам прошедшего часа.
+   Суточная агрегация: раз в сутки по часовым агрегатам прошедших суток.
 
    Автоочистка при нехватке места:
      - used > 75%  — сокращаем hour-history.
@@ -28,7 +30,8 @@ struct RecorderItem {
     std::string sensor;
     std::string attr;
     uint32_t debounce = 60;          // минимум секунд между точками
-    float threshold = 0.0f;          // записывать, если изменение >= threshold
+    float threshold = 0.01f;         // записывать, если изменение >= threshold
+    bool skip_unchanged = true;      // не писать точку, если значение не изменилось
     uint32_t max_raw_points = 1440;  // ~1 сутки
     uint32_t max_hour_points = 720;   // ~30 дней
     bool enabled = true;

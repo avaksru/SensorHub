@@ -128,7 +128,19 @@ static httpd_handle_t s_server = nullptr;
 /* OTA через web: одновременно только одна загрузка; буфер фиксированный и
    общий — доступ к обоим защищён флагом s_ota_busy */
 static bool s_ota_busy = false;
-static uint8_t s_ota_chunk[8192];
+static constexpr size_t OTA_CHUNK_SIZE = 4096;
+static uint8_t s_ota_chunk[OTA_CHUNK_SIZE];
+
+/* Диагностика heap перед OTA. На ESP32 4 МБ свободной памяти очень мало,
+ * поэтому важен не только общий объём, но и максимальный непрерывный блок:
+ * TLS/mbedTLS выделяет буфер ввода одним куском (~16 КБ). */
+static bool ota_heap_ok(size_t need_largest, const char *phase) {
+    size_t free = heap_caps_get_free_size(MALLOC_CAP_8BIT);
+    size_t largest = heap_caps_get_largest_free_block(MALLOC_CAP_8BIT);
+    ESP_LOGW(TAG, "OTA heap (%s): free=%u largest=%u need=%u",
+             phase, (unsigned)free, (unsigned)largest, (unsigned)need_largest);
+    return largest >= need_largest;
+}
 
 /* --- обновление с GitHub (вкладка «Система», POST /api/ota/upgrade) ---
    Значения прошивки задаёт корневой CMakeLists.txt из firmware_version.json:
@@ -796,6 +808,12 @@ static esp_err_t ota_upload_handler(httpd_req_t *req) {
         httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "not a firmware image");
         return ESP_FAIL;
     }
+    /* На 4 МБ платы heap сильно фрагментирован; убедимся, что хватит
+     * памяти для приёмного буфера и внутренних структур esp_ota. */
+    if (!ota_heap_ok(OTA_CHUNK_SIZE + 2048, "upload")) {
+        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "not enough memory for OTA");
+        return ESP_FAIL;
+    }
 
     s_ota_busy = true;
     esp_ota_handle_t handle = 0;
@@ -897,8 +915,8 @@ static void ota_github_task(void *arg) {
     cfg.url = s_dl_url.c_str();
     cfg.event_handler = ota_http_event;    /* тело образа — через HTTP_EVENT_ON_DATA */
     cfg.timeout_ms = 15000;                /* коннект, чтение порции, пауза CDN */
-    cfg.buffer_size = 4096;                /* приёмный буфер TLS */
-    cfg.buffer_size_tx = 1024;
+    cfg.buffer_size = 2048;                /* уменьшен, чтобы сэкономить heap на 4 МБ */
+    cfg.buffer_size_tx = 512;
     cfg.max_redirection_count = 8;         /* github.com → release-assets (+ запас) */
     cfg.keep_alive_enable = false;         /* одноразовое соединение */
 #ifdef CONFIG_MBEDTLS_CERTIFICATE_BUNDLE
@@ -908,6 +926,14 @@ static void ota_github_task(void *arg) {
     if (!target) {
         snprintf(s_dl_err, sizeof(s_dl_err), "нет OTA-слота");
         ESP_LOGE(TAG, "OTA с GitHub: нет OTA-слота");
+        s_dl_status = 3;
+        s_ota_busy = false;
+        vTaskDelete(nullptr);
+        return;
+    }
+    if (!ota_heap_ok(20 * 1024, "github")) {
+        snprintf(s_dl_err, sizeof(s_dl_err), "мало памяти (need ~20K)");
+        ESP_LOGE(TAG, "OTA с GitHub: недостаточно памяти");
         s_dl_status = 3;
         s_ota_busy = false;
         vTaskDelete(nullptr);
@@ -1504,10 +1530,12 @@ static esp_err_t recorder_config_get_handler(httpd_req_t *req) {
         cJSON_AddStringToObject(j, "attr", it.attr.c_str());
         cJSON_AddNumberToObject(j, "debounce", it.debounce);
         cJSON_AddNumberToObject(j, "threshold", it.threshold);
+        cJSON_AddBoolToObject(j, "skip_unchanged", it.skip_unchanged);
         cJSON_AddNumberToObject(j, "max_raw_points", it.max_raw_points);
         cJSON_AddNumberToObject(j, "max_hour_points", it.max_hour_points);
         cJSON_AddNumberToObject(j, "raw_file_size", (double)it.raw_file_size);
         cJSON_AddNumberToObject(j, "hour_file_size", (double)it.hour_file_size);
+        cJSON_AddNumberToObject(j, "day_file_size", (double)it.day_file_size);
         cJSON_AddBoolToObject(j, "enabled", it.enabled);
         cJSON_AddItemToArray(arr, j);
     }
@@ -1541,6 +1569,7 @@ static esp_err_t recorder_config_post_handler(httpd_req_t *req) {
     if ((v = cJSON_GetObjectItem(root, "attr")) && cJSON_IsString(v)) it.attr = v->valuestring;
     if ((v = cJSON_GetObjectItem(root, "debounce")) && cJSON_IsNumber(v)) it.debounce = (uint32_t)v->valuedouble;
     if ((v = cJSON_GetObjectItem(root, "threshold")) && cJSON_IsNumber(v)) it.threshold = (float)v->valuedouble;
+    if ((v = cJSON_GetObjectItem(root, "skip_unchanged")) && cJSON_IsBool(v)) it.skip_unchanged = cJSON_IsTrue(v);
     if ((v = cJSON_GetObjectItem(root, "max_raw_points")) && cJSON_IsNumber(v)) it.max_raw_points = (uint32_t)v->valuedouble;
     if ((v = cJSON_GetObjectItem(root, "max_hour_points")) && cJSON_IsNumber(v)) it.max_hour_points = (uint32_t)v->valuedouble;
     if ((v = cJSON_GetObjectItem(root, "enabled")) && cJSON_IsBool(v)) it.enabled = cJSON_IsTrue(v);
@@ -1615,7 +1644,7 @@ static esp_err_t recorder_data_get_handler(httpd_req_t *req) {
     if (!o) return httpd_resp_send_500(req);
     if (!cJSON_AddStringToObject(o, "sensor", sensor.c_str()) ||
         !cJSON_AddStringToObject(o, "attr", attr.c_str()) ||
-        !cJSON_AddBoolToObject(o, "aggregated", use_hour) ||
+        !cJSON_AddBoolToObject(o, "aggregated", use_hour || use_day) ||
         !cJSON_AddNumberToObject(o, "offset", offset) ||
         !cJSON_AddNumberToObject(o, "limit", limit)) {
         cJSON_Delete(o);

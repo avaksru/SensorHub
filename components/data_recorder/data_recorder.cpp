@@ -26,8 +26,11 @@ static const char *RECORDER_DIR = STORAGE_LITTLEFS_MOUNT_POINT "/recorder";
 
 #define DEFAULT_MAX_RAW_POINTS   1440
 #define DEFAULT_MAX_HOUR_POINTS  720
+#define DEFAULT_MAX_DAY_POINTS   365
 #define MIN_RAW_POINTS           240
 #define MIN_HOUR_POINTS          168
+#define MAX_RAW_POINTS           2880   /* ~2 суток, лимит для раздела 500 КБ */
+#define MAX_HOUR_POINTS          1440   /* ~60 дней */
 #define RECORDER_LOOP_MS         1000
 #define RAW_FLUSH_INTERVAL_S     60
 #define HOUR_AGGREGATION_CHECK_S 3600
@@ -178,15 +181,15 @@ static esp_err_t init_hour_file(const std::string &sensor, const std::string &at
 
 static esp_err_t init_day_file(const std::string &sensor, const std::string &attr) {
     std::string path = safe_filename(sensor, attr, "day");
-    HourFileHeader hdr = { HOUR_FILE_MAGIC, HOUR_FILE_VERSION, 360, 0, 0, 0 };
+    HourFileHeader hdr = { HOUR_FILE_MAGIC, HOUR_FILE_VERSION, DEFAULT_MAX_DAY_POINTS, 0, 0, 0 };
     if (file_exists(path.c_str())) {
         FILE *f = fopen(path.c_str(), "rb");
         HourFileHeader old{};
         bool ok = f && fread(&old, sizeof(old), 1, f) == 1;
         if (f) fclose(f);
-        if (ok && old.magic == HOUR_FILE_MAGIC && old.version == HOUR_FILE_VERSION && old.max_points == 360) return ESP_OK;
+        if (ok && old.magic == HOUR_FILE_MAGIC && old.version == HOUR_FILE_VERSION && old.max_points == DEFAULT_MAX_DAY_POINTS) return ESP_OK;
     }
-    return create_ring_file(path.c_str(), &hdr, sizeof(hdr), sizeof(RecorderHourPoint), 360);
+    return create_ring_file(path.c_str(), &hdr, sizeof(hdr), sizeof(RecorderHourPoint), DEFAULT_MAX_DAY_POINTS);
 }
 
 static esp_err_t read_header(FILE *f, RawFileHeader *hdr) {
@@ -319,7 +322,7 @@ static esp_err_t append_day_point(const std::string &sensor, const std::string &
     std::string path = safe_filename(sensor, attr, "day");
     FILE *f = fopen(path.c_str(), "r+b"); if (!f) return ESP_FAIL;
     HourFileHeader h{}; esp_err_t e=read_header(f,&h);
-    if(e!=ESP_OK||h.max_points!=360||h.head>=h.max_points||h.count>h.max_points){fclose(f);return ESP_FAIL;}
+    if(e!=ESP_OK||h.max_points!=DEFAULT_MAX_DAY_POINTS||h.head>=h.max_points||h.count>h.max_points){fclose(f);return ESP_FAIL;}
     long off=(long)sizeof(h)+(long)h.head*(long)sizeof(pt);
     if(fseek(f,off,SEEK_SET)!=0||fwrite(&pt,sizeof(pt),1,f)!=1){fclose(f);return ESP_FAIL;}
     h.head=(h.head+1)%h.max_points;if(h.count<h.max_points)h.count++;
@@ -454,6 +457,7 @@ static cJSON *item_to_json(const RecorderItem &it) {
     cJSON_AddStringToObject(o, "attr", it.attr.c_str());
     cJSON_AddNumberToObject(o, "debounce", it.debounce);
     cJSON_AddNumberToObject(o, "threshold", it.threshold);
+    cJSON_AddBoolToObject(o, "skip_unchanged", it.skip_unchanged);
     cJSON_AddNumberToObject(o, "max_raw_points", it.max_raw_points);
     cJSON_AddNumberToObject(o, "max_hour_points", it.max_hour_points);
     cJSON_AddBoolToObject(o, "enabled", it.enabled);
@@ -466,6 +470,7 @@ static bool json_to_item(cJSON *o, RecorderItem &it) {
     if ((v = cJSON_GetObjectItem(o, "attr")) && cJSON_IsString(v)) it.attr = v->valuestring;
     if ((v = cJSON_GetObjectItem(o, "debounce")) && cJSON_IsNumber(v)) it.debounce = (uint32_t)v->valuedouble;
     if ((v = cJSON_GetObjectItem(o, "threshold")) && cJSON_IsNumber(v)) it.threshold = (float)v->valuedouble;
+    if ((v = cJSON_GetObjectItem(o, "skip_unchanged")) && cJSON_IsBool(v)) it.skip_unchanged = cJSON_IsTrue(v);
     if ((v = cJSON_GetObjectItem(o, "max_raw_points")) && cJSON_IsNumber(v)) it.max_raw_points = (uint32_t)v->valuedouble;
     if ((v = cJSON_GetObjectItem(o, "max_hour_points")) && cJSON_IsNumber(v)) it.max_hour_points = (uint32_t)v->valuedouble;
     if ((v = cJSON_GetObjectItem(o, "enabled")) && cJSON_IsBool(v)) it.enabled = cJSON_IsTrue(v);
@@ -496,7 +501,9 @@ esp_err_t data_recorder_load_config(void) {
             RecorderItem item;
             if (json_to_item(it, item)) {
                 if (item.max_raw_points < MIN_RAW_POINTS) item.max_raw_points = MIN_RAW_POINTS;
+                if (item.max_raw_points > MAX_RAW_POINTS) item.max_raw_points = MAX_RAW_POINTS;
                 if (item.max_hour_points < MIN_HOUR_POINTS) item.max_hour_points = MIN_HOUR_POINTS;
+                if (item.max_hour_points > MAX_HOUR_POINTS) item.max_hour_points = MAX_HOUR_POINTS;
                 if (item.debounce < 1) item.debounce = 1;
                 s_items.push_back(item);
             }
@@ -550,7 +557,9 @@ esp_err_t data_recorder_set_item(const RecorderItem &item) {
 
     RecorderItem norm = item;
     if (norm.max_raw_points < MIN_RAW_POINTS) norm.max_raw_points = MIN_RAW_POINTS;
+    if (norm.max_raw_points > MAX_RAW_POINTS) norm.max_raw_points = MAX_RAW_POINTS;
     if (norm.max_hour_points < MIN_HOUR_POINTS) norm.max_hour_points = MIN_HOUR_POINTS;
+    if (norm.max_hour_points > MAX_HOUR_POINTS) norm.max_hour_points = MAX_HOUR_POINTS;
     if (norm.debounce < 1) norm.debounce = 1;
 
     {
@@ -732,7 +741,7 @@ esp_err_t data_recorder_get_day(const std::string &sensor, const std::string &at
     std::string path=safe_filename(sensor,attr,"day");
     std::lock_guard<std::mutex> lock(s_mtx);
     FILE *f=fopen(path.c_str(),"rb"); out.clear(); if(!f)return ESP_OK;
-    HourFileHeader h{}; if(read_header(f,&h)!=ESP_OK||h.max_points!=360||h.head>=h.max_points||h.count>h.max_points){fclose(f);return ESP_FAIL;}
+    HourFileHeader h{}; if(read_header(f,&h)!=ESP_OK||h.max_points!=DEFAULT_MAX_DAY_POINTS||h.head>=h.max_points||h.count>h.max_points){fclose(f);return ESP_FAIL;}
     uint32_t first=(h.head+h.max_points-h.count)%h.max_points; size_t matched=0;
     for(uint32_t i=0;i<h.count;i++){uint32_t idx=(first+i)%h.max_points; RecorderHourPoint p{};
       if(fseek(f,(long)sizeof(h)+(long)idx*sizeof(p),SEEK_SET)!=0||fread(&p,sizeof(p),1,f)!=1){fclose(f);return ESP_FAIL;}
@@ -906,11 +915,17 @@ esp_err_t data_recorder_run_cleanup(void) {
     for (auto &it : items) {
         uint32_t target_raw = it.max_raw_points;
         uint32_t target_hour = it.max_hour_points;
-        if (critical || write_failing) {
+        if (write_failing) {
+            /* При ошибках записи урезаем сразу до минимума, чтобы быстро
+               освободить блоки LittleFS для garbage collection. */
+            target_raw = MIN_RAW_POINTS;
+            target_hour = MIN_HOUR_POINTS;
+        } else if (critical) {
             if (target_raw > MIN_RAW_POINTS * 2) target_raw = target_raw / 2;
             if (target_raw > MIN_RAW_POINTS) target_raw = MIN_RAW_POINTS;
-        }
-        if (warn || critical || write_failing) {
+            if (target_hour > MIN_HOUR_POINTS * 4) target_hour = target_hour / 2;
+            if (target_hour > MIN_HOUR_POINTS) target_hour = MIN_HOUR_POINTS;
+        } else if (warn) {
             if (target_hour > MIN_HOUR_POINTS * 4) target_hour = target_hour / 2;
             if (target_hour > MIN_HOUR_POINTS) target_hour = MIN_HOUR_POINTS;
         }
@@ -986,6 +1001,7 @@ static void recorder_loop_task(void *arg) {
 
                 if (cached.has_point) {
                     if ((uint32_t)(now - cached.point.timestamp) < it.debounce) continue;
+                    if (it.skip_unchanged && value == cached.point.value) continue;
                     if (it.threshold > 0.0f && std::fabs(value - cached.point.value) < it.threshold) continue;
                 }
 
@@ -1073,6 +1089,7 @@ esp_err_t data_recorder_init(SensorManager *manager) {
         for (const auto &it : items) {
             init_raw_file(it.sensor, it.attr, it.max_raw_points);
             init_hour_file(it.sensor, it.attr, it.max_hour_points);
+            init_day_file(it.sensor, it.attr);
         }
     }
 

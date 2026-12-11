@@ -10,3 +10,7 @@ CONFIG_ESPTOOLPY_FLASHSIZE_8MB=y
 # этот вариант цепочки SDKCONFIG_DEFAULTS → «ESP32-C6 8Mb OTA»
 # (+ «version» из firmware_version.json).
 # CONFIG_APP_PROJECT_VER_FROM_CONFIG is not set
+
+# На 8 МБ памяти много возвращаем большой TLS-входной буфер для уверенности с длинными цепочками сертификатов.
+CONFIG_MBEDTLS_SSL_IN_CONTENT_LEN=16384
+CONFIG_MBEDTLS_SSL_OUT_CONTENT_LEN=8192

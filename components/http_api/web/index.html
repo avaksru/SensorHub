@@ -609,9 +609,10 @@ body.net-off #tiles{opacity:.55}
     <label class="w">Датчик<input id="rsens" readonly></label>
     <label class="w">Параметр<input id="rattr" readonly></label>
     <label>Интервал записи, с<input id="rdeb" type="number" min="1" step="10" value="60" autofocus oninput="recalcRraw()"></label>
-    <label>Порог изменения<input id="rthr" type="number" min="0" step="0.1" value="0"></label>
-    <label>Точные точки<input id="rraw" type="number" min="240" step="100" value="1440"></label>
-    <label>Часовые точки<input id="rhour" type="number" min="168" step="100" value="720"></label>
+    <label>Порог изменения<input id="rthr" type="number" min="0" step="0.01" value="0.01"></label>
+    <label>Точные точки<input id="rraw" type="number" min="240" max="2880" step="100" value="1440"></label>
+    <label>Часовые точки<input id="rhour" type="number" min="168" max="1440" step="100" value="720"></label>
+    <label class="sw"><span>Пропускать одинаковые</span><input type="checkbox" id="rskip" checked><i class="tk"></i></label>
     <label class="sw"><span>Записывать</span><input type="checkbox" id="ren" checked><i class="tk"></i></label>
   </div>
   <div class="act">
@@ -2512,9 +2513,10 @@ async function recorderLoad(){
   if(!items.length){list.innerHTML='<div class="empty">Нет записываемых параметров — нажмите 📈 у числового параметра на вкладке «Сенсоры»</div>';return}
   list.innerHTML=items.map(it=>{
     const key=H(it.sensor)+'·'+H(it.attr);
-    const rawSize=it.raw_file_size||0,hourSize=it.hour_file_size||0;
-    const fileSize=(rawSize+hourSize)/1024;
-    return '<div class="it" data-rkey="'+key+'"><button type="button" class="rec-open" aria-label="Открыть график '+H(it.sensor)+' '+H(it.attr)+'"><span class="nm">'+H(it.sensor)+' · '+H(it.attr)+'</span><span class="me">интервал '+it.debounce+' с · порог '+it.threshold+(it.enabled?'':' · остановлено')+' · файлы '+fileSize.toFixed(1)+' КБ (точные '+(rawSize/1024).toFixed(1)+' КБ · часовые '+(hourSize/1024).toFixed(1)+' КБ)</span></button><span class="btns"><button class="del" title="Удалить подписку" aria-label="Удалить график '+H(it.sensor)+' '+H(it.attr)+'">✕</button></span></div>';
+    const rawSize=it.raw_file_size||0,hourSize=it.hour_file_size||0,daySize=it.day_file_size||0;
+    const fileSize=(rawSize+hourSize+daySize)/1024;
+    const thr=Number(it.threshold||0).toFixed(2);
+    return '<div class="it" data-rkey="'+key+'"><button type="button" class="rec-open" aria-label="Открыть график '+H(it.sensor)+' '+H(it.attr)+'"><span class="nm">'+H(it.sensor)+' · '+H(it.attr)+'</span><span class="me">интервал '+it.debounce+' с · порог '+thr+(it.enabled?'':' · остановлено')+' · файлы '+fileSize.toFixed(1)+' КБ (точные '+(rawSize/1024).toFixed(1)+' КБ · часовые '+(hourSize/1024).toFixed(1)+' КБ · дневные '+(daySize/1024).toFixed(1)+' КБ)</span></button><span class="btns"><button class="del" title="Удалить подписку" aria-label="Удалить график '+H(it.sensor)+' '+H(it.attr)+'">✕</button></span></div>';
   }).join('');
 }
 $('rlist').onclick=e=>{
@@ -2751,9 +2753,10 @@ async function openChart(s,a){
   const it=(recCfg.items||[]).find(x=>x.sensor===s&&x.attr===a);
   $('rsens').value=s;$('rattr').value=a;
   $('rdeb').value=it?it.debounce:60;
-  $('rthr').value=it?it.threshold:0;
+  $('rthr').value=it?it.threshold:0.01;
   $('rraw').value=it?it.max_raw_points:1440;
   $('rhour').value=it?it.max_hour_points:720;
+  $('rskip').checked=it?it.skip_unchanged!==false:true;
   $('ren').checked=!it||it.enabled!==false;
   $('rdel').style.display=it?'':'none';
   $('rht').textContent='График: '+s+' · '+a;
@@ -2777,9 +2780,9 @@ for(const b of $('rperiod').querySelectorAll('button'))b.onclick=()=>{for(const 
 $('rsav').onclick=async()=>{
   const deb=Math.max(1,Math.floor(Number($('rdeb').value))||1);
   const thr=Math.max(0,Number($('rthr').value)||0);
-  const rpoints=Math.max(240,Math.floor(Number($('rraw').value))||1440);
-  const hpoints=Math.max(168,Math.floor(Number($('rhour').value))||720);
-  const body={sensor:$('rsens').value,attr:$('rattr').value,debounce:deb,threshold:thr,max_raw_points:rpoints,max_hour_points:hpoints,enabled:$('ren').checked};
+  const rpoints=Math.min(2880,Math.max(240,Math.floor(Number($('rraw').value))||1440));
+  const hpoints=Math.min(1440,Math.max(168,Math.floor(Number($('rhour').value))||720));
+  const body={sensor:$('rsens').value,attr:$('rattr').value,debounce:deb,threshold:thr,skip_unchanged:$('rskip').checked,max_raw_points:rpoints,max_hour_points:hpoints,enabled:$('ren').checked};
   const r=await POST('/api/recorder/config',body);
   if(r){$('redit').close();toast('✔ Подписка сохранена');recorderLoad();drawChart();}else toast('⚠ Ошибка сохранения');
 };
@@ -2974,7 +2977,7 @@ function loadLP(k){
 <script>
 function recalcRraw(){
   const deb=Math.max(1,Math.floor(Number($('rdeb').value))||1);
-  const raw=Math.max(240,Math.floor(24*3600/deb));
+  const raw=Math.min(2880,Math.max(240,Math.floor(24*3600/deb)));
   $('rraw').value=raw;
 }
 </script>

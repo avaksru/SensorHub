@@ -33,3 +33,9 @@ CONFIG_HTTPD_WS_SUPPORT=y
 # циклов при каждом переключении задач, незначительно.
 CONFIG_FREERTOS_USE_TRACE_FACILITY=y
 CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS=y
+
+# OTA на 4 МБ: mbedTLS требует ~16 KB под входной TLS-буфер, остальных 11 KB largest block не
+# хватает. 8 KB хватает для github.com/release-assets, но может не хватить для очень
+# длинных цепочек сертификатов (переопределяется в 8/16 MB вариантах).
+CONFIG_MBEDTLS_SSL_IN_CONTENT_LEN=8192
+CONFIG_MBEDTLS_SSL_OUT_CONTENT_LEN=4096
