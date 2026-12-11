@@ -169,6 +169,17 @@ select option{background:var(--background-main);color:var(--color-main)}
 .rec-open:active{opacity:.75}
 .rec-open .nm,.rec-open .me{display:block}
 .me.warn{color:var(--color-error)}
+/* Заголовок карточки: название + кнопка подсказки слева, остальное справа */
+.ti{display:flex;align-items:center;gap:6px;margin-right:auto;min-width:0}
+.ti .nm{margin-right:0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* Кнопка «?» — toggletip с технической информацией о сенсоре */
+.hint-wrap{position:relative;display:inline-flex;flex:none}
+.hint-btn{width:18px;height:18px;display:inline-flex;align-items:center;justify-content:center;border:1px solid var(--border-main);border-radius:50%;background:var(--background-shade);color:var(--color-shade);font-size:12px;font-weight:700;cursor:help;padding:0;transition:.15s}
+.hint-btn:hover,.hint-btn:focus-visible{color:var(--color-warning);border-color:var(--color-warning);outline:0}
+.sensor-hint{position:absolute;left:50%;bottom:calc(100% + 8px);transform:translateX(-50%) scale(.98);width:max-content;max-width:min(340px,calc(100vw - 32px));padding:10px 12px;border:1px solid var(--border-main);border-radius:var(--border-radius);background:var(--float-background);color:var(--color-main);font-size:.85rem;line-height:1.5;box-shadow:var(--box-shadow);opacity:0;pointer-events:none;visibility:hidden;transition:opacity .15s,transform .15s,visibility .15s;z-index:50}
+.hint-wrap:hover .sensor-hint,.hint-btn:hover+.sensor-hint,.hint-btn:focus-visible+.sensor-hint,.hint-wrap.on .sensor-hint{opacity:1;transform:translateX(-50%) scale(1);pointer-events:auto;visibility:visible}
+.sensor-hint::after{content:'';position:absolute;top:100%;left:50%;transform:translateX(-50%);border:6px solid transparent;border-top-color:var(--float-background)}
+.sensor-hint b{color:var(--color-highlight)}
 .del{flex:none;width:28px;height:28px;border:1px solid var(--border-main);border-radius:var(--border-radius);background:var(--background-main);color:var(--color-shade);font-size:15px;cursor:pointer;transition:.15s;display:inline-flex;align-items:center;justify-content:center}
 .del:hover{color:#fff;background:var(--color-error);border-color:var(--color-error)}
 .edt{flex:none;width:28px;height:28px;border:1px solid var(--border-main);border-radius:var(--border-radius);background:var(--background-main);color:var(--color-shade);font-size:15px;cursor:pointer;transition:.15s;display:inline-flex;align-items:center;justify-content:center}
@@ -672,6 +683,19 @@ $('tiles').addEventListener('input',e=>{
   });
   draft[wth.classList.contains('wth-curve')?'curve':'factor']=wth.value;
 });
+/* toggletip «?» на карточках сенсоров: tap открывает/закрывает подсказку на touch */
+$('tiles').addEventListener('click',e=>{
+  const btn=e.target.closest('.hint-btn');
+  if(!btn)return;
+  e.stopPropagation();
+  const wrap=btn.closest('.hint-wrap');
+  const wasOn=wrap.classList.contains('on');
+  document.querySelectorAll('.hint-wrap.on').forEach(w=>w.classList.remove('on'));
+  if(!wasOn)wrap.classList.add('on');
+});
+document.addEventListener('click',e=>{
+  if(!e.target.closest('.hint-wrap')) document.querySelectorAll('.hint-wrap.on').forEach(w=>w.classList.remove('on'));
+});
 
 /* --- сенсоры --- */
 /* Типы, у которых вместо I2C-шины указывается пин GPIO
@@ -807,18 +831,9 @@ async function bootSensors(){
    страница «Данные» объединена со страницей «Сенсоры». editI: -1 = добавление,
    иначе индекс редактируемого элемента карточки */
 let editI=-1;
-function render(){
-  const T=$('tiles');
-  /* печатает кто-нибудь в поле ввода виртуального элемента? — не сбрасываем */
-  const af=document.activeElement;
-  const keep=af&&af.classList&&af.classList.contains('vin')
-    ?{kind:af.dataset.v!==undefined?'input':af.classList.contains('th-tgt')?'target':'hysteresis',
-      id:af.dataset.v!==undefined?af.dataset.v:af.dataset.th,value:af.value,
-      selectionStart:af.type==='text'?af.selectionStart:null,
-      selectionEnd:af.type==='text'?af.selectionEnd:null}
-    :null;
-  /* деталь-описание в зависимости от типа: Lua-скрипт / виртуальный / пин GPIO / чип / I2C */
-  const det=s=>s.driver==='lua'?`скрипт: ${H(s.script||(s.id+'.lua'))}`
+/* деталь-описание в зависимости от типа: Lua-скрипт / виртуальный / пин GPIO / чип / I2C */
+function det(s){
+  return s.driver==='lua'?`скрипт: ${H(s.script||(s.id+'.lua'))}`
     :s.driver==='virtual'?(s.type==='INPUT'
       ?`программная переменная без GPIO${s.persist?' · сохраняется после перезагрузки':' · без сохранения (сброс)'} · чтение в Lua: virtual_get('${H(s.id)}')`
       :s.type==='THERMOSTAT_H'
@@ -833,22 +848,44 @@ function render(){
       :s.type==='GPIO_IN'?`Вход · пин ${H(s.gpio==null?'—':s.gpio)} · ${+(s.in_mode||0)===1?'pull-up':+(s.in_mode||0)===2?'pull-down':'без подтяжки'} · ВКЛ при ${s.in_level===0?'0':'1'}${+(s.deb_ms||0)>0?' · дребезг '+s.deb_ms+' мс':''}${s.invert?' · инверсия':''}`
       :`1-Wire · пин ${H(s.gpio==null?'—':s.gpio)} · ${s.ds_addr?'адрес '+H(s.ds_addr):'индекс '+(s.ds_index==null?0:s.ds_index)}`)
     :s.driver==='builtin'?'встроен в чип':H(s.bus)+' · '+H(s.i2c_addr)+` · ${H(s.sda_gpio)}/${H(s.scl_gpio)}`;
+}
+/* Кнопка «?» с баллоном-подсказкой: driver/type/det/interval + Lua-примеры для виртуальных элементов */
+function sensorHint(s,i){
+  const units=s.units&&Object.keys(s.units).length?Object.entries(s.units).map(([a,u])=>a+'='+u).join('  '):'';
+  const main=H(s.driver)+' · '+H(TYPE_NAME[s.type]||s.type)+' · '+det(s)+' · '+s.poll_interval_ms+' мс'+(units?' · '+H(units):'');
+  let lua='';
+  if(s.driver==='virtual'&&s.type==='INPUT'){
+    lua='В Lua: <b>virtual_get(\''+H(s.id)+'\')</b>'+(typeof (vit[s.id]||{}).num==='number'?' · также sensors.'+H(s.id)+'.value':'');
+  }else if(s.driver==='virtual'&&s.type==='SWITCH'){
+    lua='В Lua: <b>virtual_get(\''+H(s.id)+'\') или sensors.'+H(s.id)+'.state</b>';
+  }else if(s.driver==='virtual'&&s.type==='THERMOSTAT_H'){
+    lua='В Lua: <b>thermostat_set("'+H(s.id)+'", running, target, hysteresis)</b>';
+  }
+  return `<span class="hint-wrap"><button type="button" class="hint-btn" aria-label="Информация о сенсоре" aria-describedby="hint-${i}">?</button><div id="hint-${i}" class="sensor-hint" role="tooltip">${main}${lua?'<br><br>'+lua:''}</div></span>`;
+}
+function render(){
+  const T=$('tiles');
+  /* печатает кто-нибудь в поле ввода виртуального элемента? — не сбрасываем */
+  const af=document.activeElement;
+  const keep=af&&af.classList&&af.classList.contains('vin')
+    ?{kind:af.dataset.v!==undefined?'input':af.classList.contains('th-tgt')?'target':'hysteresis',
+      id:af.dataset.v!==undefined?af.dataset.v:af.dataset.th,value:af.value,
+      selectionStart:af.type==='text'?af.selectionStart:null,
+      selectionEnd:af.type==='text'?af.selectionEnd:null}
+    :null;
+  /* техническая информация о сенсоре (driver/type/det/interval) теперь в подсказке «?» */
   T.innerHTML=cfg.sensors.length?cfg.sensors.map((s,i)=>{
-    const uns=s.units&&Object.keys(s.units).length?' · '+H(Object.entries(s.units).map(([a,u])=>a+'='+u).join('  ')):'';
-    const meta=`<div class="me">${H(s.driver)} · ${H(TYPE_NAME[s.type]||s.type)} · ${det(s)} · ${s.poll_interval_ms} мс${uns}</div>`;
     let body;
     if(s.driver==='virtual'&&s.type==='INPUT'){
       /* поле ввода — главный элемент карточки */
       const vv=(vit[s.id]&&vit[s.id].text)||'';
       const hasNumericValue=typeof (tele[s.id]||{}).value==='number';
       body='<div class="kv vinrow"><input class="vin" data-v="'+H(s.id)+'" value="'+H(vv)+'" spellcheck="false" maxlength="64" placeholder="значение переменной"><button class="vset" data-v="'+H(s.id)+'" title="Записать значение">✔</button></div>'
-        +(hasNumericValue?'<div class="kv"><span>Точность value</span><b>'+precisionButton(s,'value')+'</b></div>':'')
-        +'<div class="me">В Lua: <b>virtual_get(\''+H(s.id)+'\')</b>'+(typeof (vit[s.id]||{}).num==='number'?' · также sensors.'+H(s.id)+'.value':'')+'</div>';
+        +(hasNumericValue?'<div class="kv"><span>Точность value</span><b>'+precisionButton(s,'value')+'</b></div>':'');
     }else if(s.driver==='virtual'&&s.type==='SWITCH'){
       /* программный переключатель — кнопка уже есть в заголовке; под ней нет числовых атрибутов */
       const state=!!((tele[s.id]||{}).state);
-      body='<div class="kv"><span>state</span><b>'+(state?'ВКЛ':'ВЫКЛ')+'</b></div>'
-        +'<div class="me">В Lua: <b>virtual_get(\''+H(s.id)+'\') или sensors.'+H(s.id)+'.state</b></div>';
+      body='<div class="kv"><span>state</span><b>'+(state?'ВКЛ':'ВЫКЛ')+'</b></div>';
     }else if(s.driver==='virtual'&&s.type==='THERMOSTAT_H'){
       const td=tele[s.id]||{};
       const running=!!td.running;
@@ -864,8 +901,7 @@ function render(){
         +'<div class="kv vinrow"><span>Цель ± гист.</span><input class="vin th-tgt" data-th="'+H(s.id)+'" value="'+H(target)+'" type="number" step="0.1" title="Целевая температура"><input class="vin th-hyst" data-th="'+H(s.id)+'" value="'+H(hysteresis)+'" type="number" step="0.1" min="0" title="Гистерезис"><button type="button" class="vset th-set" data-th="'+H(s.id)+'" title="Применить">✔</button></div>'
         +'<div class="kv"><span>Точность MQTT/API</span><b>'+precisionButton(s,'temperature','T')+precisionButton(s,'target','ц')+precisionButton(s,'hysteresis','г')+'</b></div>'
         +'<div class="kv"><span>Состояние</span><b>'+(running?'работает':'остановлен')+' · выход '+(state?'ВКЛ':'ВЫКЛ')+'</b></div>'
-        +'<div class="act" style="margin-top:8px"><button class="b gh th-run" data-th="'+H(s.id)+'" data-run="'+(running?0:1)+'" style="min-height:28px">'+(running?'⏹ Остановить':'▶ Запустить')+'</button></div>'
-        +'<div class="me">В Lua: <b>thermostat_set("'+H(s.id)+'", running, target, hysteresis)</b></div>';
+        +'<div class="act" style="margin-top:8px"><button class="b gh th-run" data-th="'+H(s.id)+'" data-run="'+(running?0:1)+'" style="min-height:28px">'+(running?'⏹ Остановить':'▶ Запустить')+'</button></div>';
     }
     else{
       const uo=s.units||{};
@@ -881,7 +917,7 @@ function render(){
         return '<div class="kv"><span data-u data-s="'+H(s.id)+'" data-a="'+H(a)+'" title="Клик — задать единицы измерения">'+H(a)+'</span><b>'+(chartable?num(v,precisionFor(s,a)):H(v))+un+(chartable?precisionButton(s,a):'')+(es.length>1?'<button class="ord" data-top="1" data-s="'+H(s.id)+'" data-a="'+H(a)+'" title="Клик — показать атрибут первым">⇑</button>':'')+(chartable?'<button class="chart" data-s="'+H(s.id)+'" data-a="'+H(a)+'" title="График и запись истории">📈</button>':'')+'</b></div>'+(j===0&&chartable?'<canvas data-s="'+H(s.id)+'·'+H(a)+'"></canvas>':'');
       }).join('');
     }
-    return `<div class="tile${i===editI?' editing':''}"><h4><span class="nm">${H(s.id)}</span>${ctlBtn(s.id,tele)}<span class="btns"><button class="edt" data-i="${i}" title="Редактировать">✎</button><button class="del" data-i="${i}" title="Удалить">✕</button></span></h4>${meta}${body}</div>`;
+    return `<div class="tile${i===editI?' editing':''}"><h4><span class="ti"><span class="nm">${H(s.id)}</span>${sensorHint(s,i)}</span>${ctlBtn(s.id,tele)}<span class="btns"><button class="edt" data-i="${i}" title="Редактировать">✎</button><button class="del" data-i="${i}" title="Удалить">✕</button></span></h4>${body}</div>`;
   }).join(''):'<div class="empty">📡<br>Датчики не добавлены — нажмите «＋ Добавить датчик»</div>';
   /* восстановление фокуса и набранного текста после перерисовки (loadTele каждые 2 с) */
   if(keep){

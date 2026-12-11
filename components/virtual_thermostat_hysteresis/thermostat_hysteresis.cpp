@@ -78,19 +78,38 @@ bool VirtualThermostatAdapter::readData(SensorDataMap &outData) {
                           s_thermostat_read_cb(cfg_.sensor_id, cfg_.sensor_attr, temp) &&
                           std::isfinite(temp);
 
-    int new_output = output_state_;
-    if (!st.running) {
-        new_output = 0;
-    } else if (has_temp && std::isfinite(st.target) &&
-               std::isfinite(st.hysteresis) && st.hysteresis >= 0.0f) {
-        if (output_state_) {
-            if (temp >= st.target + st.hysteresis) new_output = 0;
-        } else {
-            if (temp <= st.target - st.hysteresis) new_output = 1;
+    if (!output_initialized_ && s_thermostat_read_cb && !cfg_.actuator_id.empty()) {
+        float current_output = NAN;
+        if (s_thermostat_read_cb(cfg_.actuator_id, "state", current_output) &&
+            std::isfinite(current_output)) {
+            output_state_ = current_output != 0.0f ? 1 : 0;
+            output_initialized_ = true;
         }
     }
 
-    if (new_output != output_state_ || !output_initialized_) {
+    int new_output = output_state_;
+    bool can_control = false;
+    if (!st.running) {
+        new_output = 0;
+        can_control = true;
+    } else if (has_temp && std::isfinite(st.target) &&
+               std::isfinite(st.hysteresis) && st.hysteresis >= 0.0f) {
+        const float lower_bound = st.target - st.hysteresis;
+        const float upper_bound = st.target + st.hysteresis;
+        if (output_initialized_) {
+            if (output_state_ && temp >= upper_bound) new_output = 0;
+            else if (!output_state_ && temp <= lower_bound) new_output = 1;
+            can_control = true;
+        } else if (temp <= lower_bound) {
+            new_output = 1;
+            can_control = true;
+        } else if (temp >= upper_bound) {
+            new_output = 0;
+            can_control = true;
+        }
+    }
+
+    if (can_control && (new_output != output_state_ || !output_initialized_)) {
         if (s_thermostat_control_cb && !cfg_.actuator_id.empty() &&
             s_thermostat_control_cb(cfg_.actuator_id, new_output)) {
             output_state_ = new_output;
