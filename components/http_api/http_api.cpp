@@ -2145,6 +2145,10 @@ static esp_err_t config_post_handler(httpd_req_t *req) {
             httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "sensor reload failed");
             return ESP_FAIL;
         }
+        /* Согласовать virtual_state с изменённой конфигурацией: при включении
+           persist текущее значение виртуального элемента сохранится в NVS,
+           при выключении — удалится. */
+        virtual_state_sync(cfg.sensors);
         for (const auto &updated : cfg.sensors) {
             if (updated.driver != "virtual" || updated.type != "THERMOSTAT_H") continue;
             bool apply_config_runtime = true;

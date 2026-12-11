@@ -99,11 +99,21 @@ void virtual_state_sync(const std::vector<SensorConfig> &sensors) {
         }
     }
     /* посторонние/несохраняемые id исчезнут из NVS-блоба при следующей записи */
+    std::set<std::string> old_persisted = s_persisted;
     std::set<std::string> persisted;
     for (const auto &id : s_persisted)
         if (keep.find(id) != keep.end()) persisted.insert(id);
     s_persisted.swap(persisted);
     ESP_LOGI(TAG, "сохраняемых элементов (persist=true): %u", (unsigned)s_persisted.size());
+    /* Синхронизируем NVS только если множество persist изменилось (включён,
+       выключён или удалён элемент). При обычном старте без изменений конфигурации
+       блоб остаётся без лишней перезаписи. */
+    if (s_persisted != old_persisted) {
+        esp_err_t e = persist_locked();
+        if (e != ESP_OK)
+            ESP_LOGW(TAG, "не удалось синхронизировать NVS после загрузки конфигурации (%s)",
+                     esp_err_to_name(e));
+    }
 }
 
 bool virtual_state_get(const std::string &id, std::string &raw_out) {
@@ -128,8 +138,11 @@ esp_err_t virtual_state_set(const std::string &id, const std::string &raw, bool 
         s_persisted.insert(id);
         return persist_locked();
     }
-    /* persist выключен: из NVS значение стирается (ранее сохранённое забывается);
-       если id в блобе и не был — NVS не трогаем вовсе */
-    if (in_persisted) return persist_locked();
+    /* persist выключен: убираем id из множества сохраняемых и перезаписываем
+       блоб без этого элемента. Если id раньше не сохранялся — NVS не трогаем. */
+    if (in_persisted) {
+        s_persisted.erase(id);
+        return persist_locked();
+    }
     return ESP_OK;
 }

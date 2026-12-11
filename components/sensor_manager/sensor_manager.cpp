@@ -256,6 +256,7 @@ bool SensorManager::setControl(const std::string &id, int value) {
         if (!s->setControl(value)) return false;
         /* сразу отражаем в кэше — телеметрия покажет состояние мгновенно */
         latest_[id]["state"] = (float)(value ? 1 : 0);
+        notifyChanged(id);
         return true;
     }
     return false;
@@ -287,6 +288,7 @@ bool SensorManager::setVirtualInput(const std::string &id, const std::string &va
             data["value"] = numeric_value;
     }
     if (data.empty()) latest_.erase(id);
+    notifyChanged(id);
     return true;
 }
 
@@ -339,6 +341,7 @@ bool SensorManager::setThermostatRuntime(const std::string &id,
     latest_[id]["running"] = cur_running ? 1.0f : 0.0f;
     latest_[id]["target"] = std::round(cur_target * 100.0f) / 100.0f;
     latest_[id]["hysteresis"] = std::round(cur_hysteresis * 100.0f) / 100.0f;
+    notifyChanged(id);
     return true;
 }
 
@@ -396,7 +399,25 @@ bool SensorManager::setWeatherThermostatRuntime(const std::string &id,
     latest_[id]["running"] = cur_running ? 1.0f : 0.0f;
     latest_[id]["curve"] = std::round(cur_curve * 100.0f) / 100.0f;
     latest_[id]["factor"] = std::round(cur_factor * 100.0f) / 100.0f;
+    notifyChanged(id);
     return true;
+}
+
+void SensorManager::notifyChanged(const std::string &id) const {
+    if (!on_poll_ || id.empty()) return;
+    /* Публикуем только если элемент проброшен в HOMEd; иначе on_poll_
+       бесполезен и лишь спамит соседние датчики. */
+    bool has_homed = false;
+    {
+        std::lock_guard<std::recursive_mutex> lock(mtx_);
+        for (const auto &cfg : cfg_.sensors) {
+            if (cfg.id == id && cfg.homed_discovery) { has_homed = true; break; }
+        }
+    }
+    if (!has_homed) return;
+    std::map<std::string, SensorDataMap> polled;
+    polled[id] = {};
+    on_poll_(polled);
 }
 
 bool SensorManager::reinitOne(const std::string &id) {
@@ -494,5 +515,6 @@ static void polling_task(void *arg) {
 
 void sensor_manager_start_polling(SensorManager *manager, SensorPollCallback on_poll) {
     s_polling_task_args = {manager, on_poll};
+    manager->setPollCallback(on_poll);
     xTaskCreate(polling_task, "sensor_poll", 4096, &s_polling_task_args, 5, nullptr);
 }

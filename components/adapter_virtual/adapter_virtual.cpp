@@ -50,6 +50,15 @@ bool VirtualSwitchAdapter::init(const SensorConfig &cfg) {
        без persist элемент после загрузки выключен */
     std::string raw;
     state_ = (cfg_.persist && virtual_state_get(cfg_.id, raw) && raw == "1") ? 1 : 0;
+    /* При persist=true сразу синхронизируем RAM/NVS: если значение уже есть —
+       запись идемпотентна и NVS не трогается; если persist только включили
+       или блоб пуст — текущее состояние (0/1) сохранится и переживёт reboot. */
+    if (cfg_.persist) {
+        esp_err_t e = virtual_state_set(cfg_.id, state_ ? "1" : "0", true);
+        if (e != ESP_OK)
+            ESP_LOGW(TAG, "%s: не удалось сохранить начальное состояние (%s)",
+                     cfg_.id.c_str(), esp_err_to_name(e));
+    }
     ESP_LOGI(TAG, "%s: виртуальный переключатель, состояние %d%s", cfg_.id.c_str(), state_,
              cfg_.persist ? ", сохраняется" : ", без сохранения");
     online_ = true;

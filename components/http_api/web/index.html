@@ -350,7 +350,6 @@ body.net-off #tiles{opacity:.55}
           <label>Пароль<input id="mpa" type="password" placeholder="пусто — не менять"></label>
           <label>Client ID (MAC)<input id="mcid" readonly placeholder="MAC устройства"></label>
           <label>Префикс топика<input id="mpf"></label>
-          <label>Префикс HOMEd<input id="mhp" placeholder="homed"></label>
           <label class="sw"><span>Включить MQTT</span><input type="checkbox" id="men"><i class="tk"></i></label>
         </div>
         <div class="act"><button class="b" id="msav">Сохранить</button></div>
@@ -575,7 +574,7 @@ body.net-off #tiles{opacity:.55}
     <datalist id="gp"></datalist>
     <div class="toggles">
       <label id="prstLbl" class="sw" style="display:none"><span>Сохранять состояние (не потеряется при перезагрузке)</span><input type="checkbox" id="prst" checked><i class="tk"></i></label>
-      <label id="homedLbl" class="sw" style="display:none"><span>Discovery HOMEd (проброс в HOMEd-custom)</span><input type="checkbox" id="homed"><i class="tk"></i></label>
+      <label id="homedLbl" class="sw" style="display:none"><span>Публиковать в MQTT</span><input type="checkbox" id="homed"><i class="tk"></i></label>
     </div>
     <div class="act">
       <button class="b" id="add">✔ Сохранить</button>
@@ -845,6 +844,11 @@ function render(){
       body='<div class="kv vinrow"><input class="vin" data-v="'+H(s.id)+'" value="'+H(vv)+'" spellcheck="false" maxlength="64" placeholder="значение переменной"><button class="vset" data-v="'+H(s.id)+'" title="Записать значение">✔</button></div>'
         +(hasNumericValue?'<div class="kv"><span>Точность value</span><b>'+precisionButton(s,'value')+'</b></div>':'')
         +'<div class="me">В Lua: <b>virtual_get(\''+H(s.id)+'\')</b>'+(typeof (vit[s.id]||{}).num==='number'?' · также sensors.'+H(s.id)+'.value':'')+'</div>';
+    }else if(s.driver==='virtual'&&s.type==='SWITCH'){
+      /* программный переключатель — кнопка уже есть в заголовке; под ней нет числовых атрибутов */
+      const state=!!((tele[s.id]||{}).state);
+      body='<div class="kv"><span>state</span><b>'+(state?'ВКЛ':'ВЫКЛ')+'</b></div>'
+        +'<div class="me">В Lua: <b>virtual_get(\''+H(s.id)+'\') или sensors.'+H(s.id)+'.state</b></div>';
     }else if(s.driver==='virtual'&&s.type==='THERMOSTAT_H'){
       const td=tele[s.id]||{};
       const running=!!td.running;
@@ -1161,12 +1165,12 @@ $('rb').onclick=async()=>{
 /* --- MQTT --- */
 async function mqttLoad(){
   const m=await api('/api/mqtt')||{};
-  $('muri').value=m.uri||'';$('mus').value=m.username||'';$('mcid').value=m.client_id||'';$('mpf').value=m.topic_prefix||'/sensorhub';$('mhp').value=m.homed_prefix||'homed';$('men').checked=!!m.enabled;
+  $('muri').value=m.uri||'';$('mus').value=m.username||'';$('mcid').value=m.client_id||'';$('mpf').value=m.topic_prefix||'/sensorhub';$('men').checked=!!m.enabled;
 }
 $('msav').onclick=async()=>{
   const u=$('muri').value.trim();
   if(u&&!/^mqtts?:\/\//.test(u))return toast('⚠ URI должен начинаться с mqtt://');
-  const r=await POST('/api/mqtt',{uri:u,username:$('mus').value,password:$('mpa').value||'***',client_id:$('mcid').value,topic_prefix:$('mpf').value,homed_prefix:$('mhp').value.trim(),enabled:$('men').checked});
+  const r=await POST('/api/mqtt',{uri:u,username:$('mus').value,password:$('mpa').value||'***',client_id:$('mcid').value,topic_prefix:$('mpf').value,enabled:$('men').checked});
   r?toast('✔ MQTT сохранён'):toast('⚠ Ошибка сохранения MQTT');
   setTimeout(mqttStat,2000);
 };

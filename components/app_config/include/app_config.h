@@ -107,7 +107,6 @@ struct MqttConfig {
     std::string password;
     std::string client_id = "esp-sensor-hub";
     std::string topic_prefix = "/sensorhub";
-    std::string homed_prefix = "homed";
     bool enabled = false;
 };
 

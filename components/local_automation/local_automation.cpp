@@ -28,7 +28,7 @@ static std::string uuid_new() {
 }
 
 /* Возвращает topic для публикации в формате HOMEd:
-   {topicPrefix}/td/{service}/{deviceId}, где service="sensorhub", deviceId=MAC.
+   {topicPrefix}/td/{service}/{deviceId}, где service="custom", deviceId=MAC.
    Используется для Property-действий локальной автоматизации, чтобы публикация
    выглядела так же, как и у остальных компонентов (homed_discovery и т.п.). */
 static std::string homedTdTopic(const std::string &topicPrefix,
@@ -36,7 +36,7 @@ static std::string homedTdTopic(const std::string &topicPrefix,
     std::string prefix = topicPrefix;
     if (!prefix.empty() && prefix.back() == '/') prefix.pop_back();
     std::string deviceId = mqtt_manager_effective_client_id();
-    return prefix + "/td/sensorhub/" + deviceId;
+    return prefix + "/td/custom/" + deviceId;
 }
 
 static std::string stmtKey(AutomationStatement::Kind k) {
@@ -525,7 +525,7 @@ static bool valid_lua_script_name(const std::string &name) {
 
 static std::string normalizeEndpoint(const std::string &hostname, const std::string &endpoint) {
     if (endpoint.rfind(hostname + "/", 0) == 0) return endpoint;
-    if (endpoint.rfind("sensorhub/", 0) == 0) return endpoint;
+    if (endpoint.rfind("custom/", 0) == 0) return endpoint;
     if (endpoint.find('/') == std::string::npos) return hostname + "/" + endpoint;
     return endpoint;
 }

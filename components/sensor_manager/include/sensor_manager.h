@@ -11,6 +11,8 @@
 #include <string>
 #include <vector>
 
+using SensorPollCallback = void (*)(const std::map<std::string, SensorDataMap> &polled);
+
 class SensorManager : public ISensorDataSource {
 public:
     struct DiscoverySnapshot {
@@ -70,9 +72,18 @@ public:
 
     const SensorSystemConfig &config() const { return cfg_; }
 
+    /* Callback, установленный sensor_manager_start_polling. Используется для
+       немедленной публикации телеметрии при ручном изменении значения
+       (веб-интерфейс, MQTT-управление, автоматизация). */
+    void setPollCallback(SensorPollCallback cb) { on_poll_ = cb; }
+
 private:
     /* Общий код опроса; only_due=false — опросить всех принудительно */
     bool poll(std::map<std::string, SensorDataMap> &out, bool only_due) const;
+
+    /* Немедленно вызвать on_poll_ с одним id, чтобы опубликовать изменение
+       состояния управляемого/виртуального элемента без ожидания poll_interval. */
+    void notifyChanged(const std::string &id) const;
 
     SensorSystemConfig cfg_;
     std::vector<std::unique_ptr<GenericSensor>> sensors_;
@@ -81,11 +92,11 @@ private:
     mutable std::map<std::string, SensorTextDataMap> latest_text_;
     /* Время последнего фактического замера датчика, мс (esp_timer, монотонное) */
     mutable std::map<std::string, int64_t> last_poll_ms_;
+    SensorPollCallback on_poll_ = nullptr;
 };
 
 class LocalAutomation;
 void sensor_manager_set_automation(LocalAutomation *automation);
-using SensorPollCallback = void (*)(const std::map<std::string, SensorDataMap> &polled);
 void sensor_manager_start_polling(SensorManager *manager, SensorPollCallback on_poll);
 
 #endif

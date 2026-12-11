@@ -58,15 +58,12 @@ static void ensure_topics() {
     std::string prefix = s_topic_prefix;
     if (!prefix.empty() && prefix.back() == '/') prefix.pop_back();
 
-    std::string service = s_cfg.service_name.empty() ? "sensorhub" : s_cfg.service_name;
+    std::string service = s_cfg.service_name.empty() ? "custom" : s_cfg.service_name;
     s_device_name = make_device_name(s_cfg.device_name_prefix, s_chip_id);
     s_fd_topic = prefix + "/fd/" + service + "/" + s_device_id;
     s_td_topic = prefix + "/td/" + service + "/" + s_device_id;
     s_state_topic = prefix + "/device/" + service + "/" + s_device_id;
-    std::string homed_prefix = mqtt_cfg.homed_prefix.empty() ? "homed" : mqtt_cfg.homed_prefix;
-    while (!homed_prefix.empty() && homed_prefix.front() == '/') homed_prefix.erase(0, 1);
-    while (!homed_prefix.empty() && homed_prefix.back() == '/') homed_prefix.pop_back();
-    s_homed_cmd_topic = homed_prefix + "/command/custom";
+    s_homed_cmd_topic = prefix + "/command/custom";
 }
 
 static const SensorConfig *find_discovered_sensor(const std::vector<SensorConfig> &configs,
@@ -179,13 +176,19 @@ static std::string expose_class(const std::string &attr) {
     return "";
 }
 
-static bool sensor_multi_attr(const SensorDataMap &data) {
-    int count = 0;
-    for (const auto &kv : data) {
-        (void)kv;
-        count++;
-    }
-    return count > 1;
+static bool is_toggle_like(const SensorConfig &cfg) {
+    return (cfg.driver == "builtin" && cfg.type == "PIN") ||
+           (cfg.driver == "virtual" && cfg.type == "SWITCH") ||
+           (cfg.driver == "builtin" && cfg.type == "GPIO_IN");
+}
+
+static bool string_to_bool(const std::string &s) {
+    if (s.empty()) return false;
+    static const char *truthy[] = {"on", "true", "1", "yes", "open", "occupied", "detected", "low", "wet"};
+    std::string l;
+    for (char c : s) l += (char)tolower((unsigned char)c);
+    for (auto t : truthy) if (l == t) return true;
+    return false;
 }
 
 static void track_text_layout(const std::vector<SensorConfig> &configs,
@@ -322,12 +325,12 @@ void homed_discovery_publish_layout() {
                 std::string unit = infer_unit(attr, cfg.units);
                 if (!unit.empty()) cJSON_AddStringToObject(opt, "unit", unit.c_str());
             }
-            if (numeric && !is_number) {
+            if (numeric && !is_number && strcmp(type, "toggle") != 0 && strcmp(type, "binary") != 0) {
                 const auto precision = cfg.precision.find(attr);
                 cJSON_AddNumberToObject(opt, "round",
                     precision == cfg.precision.end() ? SensorConfig::default_precision : precision->second);
             }
-            if (!textual && !is_number) {
+            if (!textual && !is_number && strcmp(type, "toggle") != 0 && strcmp(type, "binary") != 0) {
                 std::string cls = expose_class(attr);
                 if (!cls.empty()) cJSON_AddStringToObject(opt, "class", cls.c_str());
             }
@@ -338,15 +341,20 @@ void homed_discovery_publish_layout() {
             cJSON *bind = cJSON_CreateObject();
             cJSON_AddStringToObject(bind, "inTopic", s_fd_topic.c_str());
 
+            /* telemetry_key совпадает с ключом, который публикуется в /fd/:
+               status_N для toggle/binary, ID для одноатрибутных сенсоров,
+               ID-attr для многоатрибутных сенсоров. */
+            std::string telemetry_key = binding_name;
+
             std::string in_pattern, out_pattern;
             if (strcmp(type, "toggle") == 0 || strcmp(type, "binary") == 0) {
-                in_pattern = "{{ on if json." + cfg.id + "." + attr + " == 1 else off }}";
-                out_pattern = "{\"" + cfg.id + "\":{\"" + attr + "\":{{ 1 if value == on else 0 }}}}";
+                in_pattern = "{{ on if json." + telemetry_key + " == on else off }}";
+                out_pattern = "{\"" + telemetry_key + "\":\"{{ on if value == on else off }}\"}";
             } else if (is_number) {
-                in_pattern = "{{ json." + cfg.id + "." + attr + " }}";
-                out_pattern = "{\"" + cfg.id + "\":{\"" + attr + "\":{{ value }}}}";
+                in_pattern = "{{ json." + telemetry_key + " }}";
+                out_pattern = "{\"" + telemetry_key + "\":{{ value }}}";
             } else {
-                in_pattern = "{{ json." + cfg.id + "." + attr + " }}";
+                in_pattern = "{{ json." + telemetry_key + " }}";
                 out_pattern = "{{ value }}";
             }
             cJSON_AddStringToObject(bind, "inPattern", in_pattern.c_str());
@@ -375,9 +383,10 @@ void homed_discovery_publish_layout() {
 
     cJSON_AddItemToObject(data, "exposes", exposes);
     cJSON_AddItemToObject(data, "options", options);
-    cJSON_AddItemToObject(data, "bindings", bindings);
-    cJSON_AddStringToObject(data, "availabilityTopic", s_state_topic.c_str());
-    cJSON_AddStringToObject(data, "availabilityPattern", "{{ json.status }}");
+    /* bindings больше не включаем в MQTT-сообщение (требование перехода на custom). */
+    cJSON_Delete(bindings);
+    cJSON_AddStringToObject(data, "availabilityTopic", "");
+    cJSON_AddStringToObject(data, "availabilityPattern", "");
 
     cJSON_AddItemToObject(root, "data", data);
 
@@ -415,6 +424,8 @@ void homed_discovery_publish_telemetry(
     bool has_data = false;
     bool polled_has_data = false;
 
+    unsigned int switch_index = 0;
+
     for (const auto &cfg : configs) {
         if (!cfg.homed_discovery) continue;
         auto it = readings.find(cfg.id);
@@ -422,39 +433,85 @@ void homed_discovery_publish_telemetry(
         const bool was_polled = polled.find(cfg.id) != polled.end();
 
         const SensorDataMap &data_map = it->second;
+        auto text_it = text_readings.find(cfg.id);
+        const bool has_text = text_it != text_readings.end();
 
-        /* Р’Р»РѕР¶РµРЅРЅР°СЏ СЃС‚СЂСѓРєС‚СѓСЂР°: { "SCD40x": {"co2":..., "humidity":..., ...}, "lua": {...} } */
-        cJSON *sensor_obj = cJSON_GetObjectItem(root, cfg.id.c_str());
-        if (!sensor_obj) {
-            sensor_obj = cJSON_CreateObject();
-            cJSON_AddItemToObject(root, cfg.id.c_str(), sensor_obj);
-        }
-
-        for (const auto &kv : data_map) {
-            cJSON_AddNumberToObject(sensor_obj, kv.first.c_str(),
-                s_manager->roundForTelemetry(cfg.id, kv.first, kv.second));
+        if (is_toggle_like(cfg)) {
+            ++switch_index;
+            bool state_on = false;
+            auto sit = data_map.find("state");
+            if (sit != data_map.end()) {
+                state_on = sit->second != 0.0f;
+            } else if (has_text) {
+                auto tsit = text_it->second.find("state");
+                if (tsit != text_it->second.end())
+                    state_on = string_to_bool(tsit->second);
+            }
+            std::string key = "status_" + std::to_string(switch_index);
+            cJSON_AddStringToObject(root, key.c_str(), state_on ? "on" : "off");
             has_data = true;
             if (was_polled) polled_has_data = true;
+            continue;
         }
-        auto text_it = text_readings.find(cfg.id);
-        if (text_it != text_readings.end()) {
+
+        /* Собираем единый список атрибутов: numeric + text */
+        std::vector<std::string> attrs;
+        for (const auto &kv : data_map) attrs.push_back(kv.first);
+        if (has_text) {
             for (const auto &kv : text_it->second) {
-                cJSON_AddStringToObject(sensor_obj, kv.first.c_str(), kv.second.c_str());
-                has_data = true;
-                if (was_polled) polled_has_data = true;
+                if (std::find(attrs.begin(), attrs.end(), kv.first) == attrs.end())
+                    attrs.push_back(kv.first);
             }
         }
 
-        if (cfg.driver == "virtual" && cfg.type == "INPUT" &&
-            data_map.find("value") == data_map.end()) {
+        /* Виртуальный INPUT без числового value: значение берём из virtual_state как единственный атрибут */
+        if (cfg.driver == "virtual" && cfg.type == "INPUT" && attrs.empty()) {
             std::string raw;
-            if (virtual_state_get(cfg.id, raw)) {
-                cJSON_AddStringToObject(sensor_obj, "value", raw.c_str());
-                has_data = true;
-                if (was_polled) polled_has_data = true;
+            if (virtual_state_get(cfg.id, raw) && !raw.empty()) {
+                attrs.push_back("value");
             }
         }
 
+        if (attrs.empty()) continue;
+
+        const bool multi = attrs.size() > 1;
+
+        for (const auto &attr : attrs) {
+            std::string key = multi ? cfg.id + "-" + attr : cfg.id;
+
+            auto vit = data_map.find(attr);
+            if (vit != data_map.end()) {
+                cJSON_AddNumberToObject(root, key.c_str(),
+                    s_manager->roundForTelemetry(cfg.id, attr, vit->second));
+                has_data = true;
+                if (was_polled) polled_has_data = true;
+                continue;
+            }
+
+            if (has_text) {
+                auto tit = text_it->second.find(attr);
+                if (tit != text_it->second.end()) {
+                    cJSON_AddStringToObject(root, key.c_str(), tit->second.c_str());
+                    has_data = true;
+                    if (was_polled) polled_has_data = true;
+                    continue;
+                }
+            }
+
+            if (attr == "value" && cfg.driver == "virtual" && cfg.type == "INPUT") {
+                std::string raw;
+                if (virtual_state_get(cfg.id, raw)) {
+                    char *end = nullptr;
+                    double numeric = strtod(raw.c_str(), &end);
+                    if (!raw.empty() && end && end != raw.c_str() && *end == '\0' && std::isfinite(numeric))
+                        cJSON_AddNumberToObject(root, key.c_str(), numeric);
+                    else
+                        cJSON_AddStringToObject(root, key.c_str(), raw.c_str());
+                    has_data = true;
+                    if (was_polled) polled_has_data = true;
+                }
+            }
+        }
     }
 
     if (has_data && polled_has_data) {
@@ -493,6 +550,17 @@ void homed_discovery_handle_mqtt(const std::string &topic, const std::string &pa
         std::string key = item->string;
         std::string attr;
         const SensorConfig *cfg = find_discovered_sensor(configs, key, attr);
+        if (!cfg && key.rfind("status_", 0) == 0) {
+            unsigned int target = static_cast<unsigned int>(std::atoi(key.substr(7).c_str()));
+            unsigned int idx = 0;
+            for (const auto &c : configs) {
+                if (!c.homed_discovery) continue;
+                if (is_toggle_like(c)) {
+                    ++idx;
+                    if (idx == target) { cfg = &c; attr = "state"; break; }
+                }
+            }
+        }
         if (!cfg) continue;
 
         const bool controllable =

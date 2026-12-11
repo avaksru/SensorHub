@@ -299,7 +299,6 @@ std::string config_store_mqtt_to_json(const MqttConfig &cfg, bool mask) {
     cJSON_AddStringToObject(o, "password", (mask ? "***" : cfg.password).c_str());
     cJSON_AddStringToObject(o, "client_id", cfg.client_id.c_str());
     cJSON_AddStringToObject(o, "topic_prefix", cfg.topic_prefix.c_str());
-    cJSON_AddStringToObject(o, "homed_prefix", cfg.homed_prefix.c_str());
     cJSON_AddBoolToObject(o, "enabled", cfg.enabled);
     char *str = cJSON_PrintUnformatted(o);
     std::string out = str ? str : "{}";
@@ -317,7 +316,6 @@ esp_err_t config_store_mqtt_from_json(const std::string &json, MqttConfig &cfg) 
     if ((v = cJSON_GetObjectItem(root, "password")) && cJSON_IsString(v) && strcmp(v->valuestring, "***") != 0) cfg.password = v->valuestring;
     if ((v = cJSON_GetObjectItem(root, "client_id")) && cJSON_IsString(v)) cfg.client_id = v->valuestring;
     if ((v = cJSON_GetObjectItem(root, "topic_prefix")) && cJSON_IsString(v)) cfg.topic_prefix = v->valuestring;
-    if ((v = cJSON_GetObjectItem(root, "homed_prefix")) && cJSON_IsString(v)) cfg.homed_prefix = v->valuestring;
     if ((v = cJSON_GetObjectItem(root, "enabled")) && cJSON_IsBool(v)) cfg.enabled = cJSON_IsTrue(v);
     cJSON_Delete(root);
     return ESP_OK;
