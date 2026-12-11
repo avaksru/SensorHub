@@ -47,10 +47,10 @@ endif()
 # В app desc строка = <version> + обозначение платы. Обозначение платы
 # выводится из фактической конфигурации сборки — целевого чипа (IDF_TARGET)
 # и таблицы разделов (CONFIG_PARTITION_TABLE_CUSTOM_FILENAME):
-#   esp32   + partitions.csv              → ESP32 4Mb OTA
-#   esp32c6 + partitions_c6_4mb_noota.csv → ESP32-C6 4Mb NoOTA
-#   esp32c6 + partitions_c6_8mb_ota.csv   → ESP32-C6 8Mb OTA
-#   esp32s3 + partitions_s3_16mb_ota.csv  → ESP32-S3 16Mb OTA
+#   esp32   + partitions_esp32_4mb_noota.csv → ESP32 4Mb NoOTA
+#   esp32c6 + partitions_c6_4mb_noota.csv    → ESP32-C6 4Mb NoOTA
+#   esp32c6 + partitions_c6_8mb_ota.csv      → ESP32-C6 8Mb OTA
+#   esp32s3 + partitions_s3_16mb_ota.csv     → ESP32-S3 16Mb OTA
 # Цепочку SDKCONFIG_DEFAULTS (вариант платы) передают .github/workflows/
 # firmware.yml и build_firmware.ps1, но кнопка Build VS Code может собрать
 # и без неё, переиспользуя существующий sdkconfig, — тогда чип и таблица
@@ -111,7 +111,6 @@ endif()
 #   таблица: CONFIG_PARTITION_TABLE_CUSTOM_FILENAME из sdkconfig (живой файл
 #            перекрывает дефолты), затем из последнего задавшего её файла
 #            цепочки (пустая цепочка = sdkconfig.defaults);
-#   esp32       + partitions.csv                 → «ESP32 4Mb OTA»
 #   esp32       + partitions_esp32_4mb_noota.csv → «ESP32 4Mb NoOTA»
 #   esp32c6     + partitions_c6_8mb_ota.csv      → «ESP32-C6 8Mb OTA»
 #   esp32c6     + partitions_c6_4mb_noota.csv    → «ESP32-C6 4Mb NoOTA»
@@ -192,21 +191,19 @@ if(NOT _fw_target)
     message(FATAL_ERROR
         "Не удалось определить целевой чип прошивки: IDF_TARGET не задан, "
         "sdkconfig и дефолты не содержат CONFIG_IDF_TARGET. "
-        "Передайте -DIDF_TARGET=esp32 (вариант esp32-4mb-ota), -DIDF_TARGET=esp32c6 (варианты esp32c6-*) "
+        "Передайте -DIDF_TARGET=esp32 (вариант esp32-4mb-noota), -DIDF_TARGET=esp32c6 (варианты esp32c6-*) "
         "или -DIDF_TARGET=esp32s3 (вариант esp32s3-16mb-ota).")
 endif()
 
 if(_fw_target STREQUAL "esp32")
-    if(NOT _fw_partition OR "${_fw_partition}" STREQUAL "partitions.csv")
-        set(FW_BOARD_NAME "ESP32 4Mb OTA")
-    elseif("${_fw_partition}" STREQUAL "partitions_esp32_4mb_noota.csv")
+    if("${_fw_partition}" STREQUAL "partitions_esp32_4mb_noota.csv")
         set(FW_BOARD_NAME "ESP32 4Mb NoOTA")
     else()
         message(FATAL_ERROR
-            "Target esp32, но таблица разделов ${_fw_partition} (из ${_fw_partition_src}) не поддерживается. "
-            "Поддерживаемые таблицы: partitions.csv (ESP32 4Mb OTA) "
-            "и partitions_esp32_4mb_noota.csv (ESP32 4Mb NoOTA). "
-            "Удалите sdkconfig, sdkconfig.old и папку build, затем пересоберите нужный вариант.")
+            "Target esp32, но таблица разделов '${_fw_partition}' (из ${_fw_partition_src}) не поддерживается. "
+            "Поддерживается только partitions_esp32_4mb_noota.csv (ESP32 4Mb NoOTA). "
+            "Удалите sdkconfig, sdkconfig.old и папку build, затем пересоберите "
+            "вариант esp32-4mb-noota (build_firmware.ps1 -Variant esp32-4mb-noota).")
     endif()
 elseif(_fw_target STREQUAL "esp32c6")
     if("${_fw_partition}" STREQUAL "partitions_c6_8mb_ota.csv")
