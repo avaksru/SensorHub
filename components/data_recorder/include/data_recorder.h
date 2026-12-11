@@ -34,6 +34,7 @@ struct RecorderItem {
     bool enabled = true;
     size_t raw_file_size = 0;
     size_t hour_file_size = 0;
+    size_t day_file_size = 0;
 };
 
 struct RecorderRawPoint {
@@ -82,6 +83,9 @@ esp_err_t data_recorder_get_raw(const std::string &sensor, const std::string &at
 esp_err_t data_recorder_get_hour(const std::string &sensor, const std::string &attr,
                                  uint32_t start, uint32_t end, uint32_t limit, uint32_t offset,
                                  std::vector<RecorderHourPoint> &out);
+esp_err_t data_recorder_get_day(const std::string &sensor, const std::string &attr,
+                                uint32_t start, uint32_t end, uint32_t limit, uint32_t offset,
+                                std::vector<RecorderHourPoint> &out);
 
 /* Статистика занятости */
 RecorderUsage data_recorder_usage(void);

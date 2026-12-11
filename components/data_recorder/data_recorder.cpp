@@ -31,6 +31,7 @@ static const char *RECORDER_DIR = STORAGE_LITTLEFS_MOUNT_POINT "/recorder";
 #define RECORDER_LOOP_MS         1000
 #define RAW_FLUSH_INTERVAL_S     60
 #define HOUR_AGGREGATION_CHECK_S 3600
+#define DAY_AGGREGATION_CHECK_S 86400
 #define CLEANUP_INTERVAL_S       300
 
 #define FS_PRESSURE_WARN_PCT     75
@@ -175,6 +176,19 @@ static esp_err_t init_hour_file(const std::string &sensor, const std::string &at
     return create_ring_file(path.c_str(), &new_hdr, sizeof(new_hdr), sizeof(RecorderHourPoint), max_points);
 }
 
+static esp_err_t init_day_file(const std::string &sensor, const std::string &attr) {
+    std::string path = safe_filename(sensor, attr, "day");
+    HourFileHeader hdr = { HOUR_FILE_MAGIC, HOUR_FILE_VERSION, 360, 0, 0, 0 };
+    if (file_exists(path.c_str())) {
+        FILE *f = fopen(path.c_str(), "rb");
+        HourFileHeader old{};
+        bool ok = f && fread(&old, sizeof(old), 1, f) == 1;
+        if (f) fclose(f);
+        if (ok && old.magic == HOUR_FILE_MAGIC && old.version == HOUR_FILE_VERSION && old.max_points == 360) return ESP_OK;
+    }
+    return create_ring_file(path.c_str(), &hdr, sizeof(hdr), sizeof(RecorderHourPoint), 360);
+}
+
 static esp_err_t read_header(FILE *f, RawFileHeader *hdr) {
     fseek(f, 0, SEEK_SET);
     if (fread(hdr, sizeof(*hdr), 1, f) != 1) return ESP_FAIL;
@@ -299,6 +313,17 @@ static esp_err_t append_hour_point(const std::string &sensor, const std::string 
     err = write_header(f, &hdr);
     fclose(f);
     return err;
+}
+
+static esp_err_t append_day_point(const std::string &sensor, const std::string &attr, const RecorderHourPoint &pt) {
+    std::string path = safe_filename(sensor, attr, "day");
+    FILE *f = fopen(path.c_str(), "r+b"); if (!f) return ESP_FAIL;
+    HourFileHeader h{}; esp_err_t e=read_header(f,&h);
+    if(e!=ESP_OK||h.max_points!=360||h.head>=h.max_points||h.count>h.max_points){fclose(f);return ESP_FAIL;}
+    long off=(long)sizeof(h)+(long)h.head*(long)sizeof(pt);
+    if(fseek(f,off,SEEK_SET)!=0||fwrite(&pt,sizeof(pt),1,f)!=1){fclose(f);return ESP_FAIL;}
+    h.head=(h.head+1)%h.max_points;if(h.count<h.max_points)h.count++;
+    e=write_header(f,&h);fclose(f);return e;
 }
 
 
@@ -509,10 +534,13 @@ esp_err_t data_recorder_get_config(std::vector<RecorderItem> &items) {
         struct stat st;
         std::string raw_path = safe_filename(it.sensor, it.attr, "raw");
         std::string hour_path = safe_filename(it.sensor, it.attr, "hour");
+        std::string day_path = safe_filename(it.sensor, it.attr, "day");
         if (stat(raw_path.c_str(), &st) == 0 && S_ISREG(st.st_mode))
             it.raw_file_size = (size_t)st.st_size;
         if (stat(hour_path.c_str(), &st) == 0 && S_ISREG(st.st_mode))
             it.hour_file_size = (size_t)st.st_size;
+        if (stat(day_path.c_str(), &st) == 0 && S_ISREG(st.st_mode))
+            it.day_file_size = (size_t)st.st_size;
     }
     return ESP_OK;
 }
@@ -540,6 +568,7 @@ esp_err_t data_recorder_set_item(const RecorderItem &item) {
 
     init_raw_file(norm.sensor, norm.attr, norm.max_raw_points);
     init_hour_file(norm.sensor, norm.attr, norm.max_hour_points);
+    init_day_file(norm.sensor, norm.attr);
     {
         std::lock_guard<std::mutex> lock(s_mtx);
         ++s_items_generation;
@@ -550,6 +579,7 @@ esp_err_t data_recorder_set_item(const RecorderItem &item) {
 esp_err_t data_recorder_remove_item(const std::string &sensor, const std::string &attr) {
     std::string raw_path = safe_filename(sensor, attr, "raw");
     std::string hour_path = safe_filename(sensor, attr, "hour");
+    std::string day_path = safe_filename(sensor, attr, "day");
 
     {
         std::lock_guard<std::mutex> lock(s_mtx);
@@ -566,6 +596,8 @@ esp_err_t data_recorder_remove_item(const std::string &sensor, const std::string
                      hour_path.c_str(), esp_err_to_name(hour_result));
             return hour_result;
         }
+        esp_err_t day_result = storage_littlefs_delete_file(day_path.c_str());
+        if (day_result != ESP_OK && day_result != ESP_ERR_NOT_FOUND) return day_result;
 
         s_items.erase(std::remove_if(s_items.begin(), s_items.end(),
             [&](const RecorderItem &it) { return it.sensor == sensor && it.attr == attr; }), s_items.end());
@@ -692,6 +724,24 @@ esp_err_t data_recorder_get_hour(const std::string &sensor, const std::string &a
         }
     }
     return fclose(f) == 0 ? ESP_OK : ESP_FAIL;
+}
+
+esp_err_t data_recorder_get_day(const std::string &sensor, const std::string &attr,
+                                uint32_t start, uint32_t end, uint32_t limit, uint32_t offset,
+                                std::vector<RecorderHourPoint> &out) {
+    std::string path=safe_filename(sensor,attr,"day");
+    std::lock_guard<std::mutex> lock(s_mtx);
+    FILE *f=fopen(path.c_str(),"rb"); out.clear(); if(!f)return ESP_OK;
+    HourFileHeader h{}; if(read_header(f,&h)!=ESP_OK||h.max_points!=360||h.head>=h.max_points||h.count>h.max_points){fclose(f);return ESP_FAIL;}
+    uint32_t first=(h.head+h.max_points-h.count)%h.max_points; size_t matched=0;
+    for(uint32_t i=0;i<h.count;i++){uint32_t idx=(first+i)%h.max_points; RecorderHourPoint p{};
+      if(fseek(f,(long)sizeof(h)+(long)idx*sizeof(p),SEEK_SET)!=0||fread(&p,sizeof(p),1,f)!=1){fclose(f);return ESP_FAIL;}
+      if ((start && p.timestamp < start) || (end && p.timestamp > end)) continue;
+      if (matched++ < offset) continue;
+      if (limit && out.size() >= limit) break;
+      out.push_back(p);
+    }
+    return fclose(f)==0?ESP_OK:ESP_FAIL;
 }
 
 RecorderUsage data_recorder_usage(void) {
@@ -825,6 +875,16 @@ esp_err_t data_recorder_run_hour_aggregation(void) {
             if (append_hour_point(it.sensor, it.attr, pt) != ESP_OK) {
                 ESP_LOGW(TAG, "failed to append fallback hour point for %s.%s", it.sensor.c_str(), it.attr.c_str());
             }
+        }
+    }
+    /* Build a daily mean from hourly means at the UTC day boundary. */
+    if ((now % DAY_AGGREGATION_CHECK_S) < 5) {
+        uint32_t day_end=now-now%DAY_AGGREGATION_CHECK_S, day_start=day_end-DAY_AGGREGATION_CHECK_S;
+        for(const auto &it:items){if(!it.enabled)continue;std::vector<RecorderHourPoint> hp;
+          if(data_recorder_get_hour(it.sensor,it.attr,day_start,day_end,0,0,hp)!=ESP_OK||hp.empty())continue;
+          double sum=0;uint16_t n=0;float mn=hp.front().avg,mx=mn;
+          for(const auto &p:hp)if(p.timestamp>=day_start&&p.timestamp<day_end&&std::isfinite(p.avg)){sum+=p.avg;if(p.avg<mn)mn=p.avg;if(p.avg>mx)mx=p.avg;if(n<UINT16_MAX)n++;}
+          if(n){RecorderHourPoint dp={day_start,(float)(sum/n),mn,mx,n,0};append_day_point(it.sensor,it.attr,dp);}
         }
     }
     return ESP_OK;

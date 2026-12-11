@@ -1608,7 +1608,8 @@ static esp_err_t recorder_data_get_handler(httpd_req_t *req) {
     if (limit == 0 || limit > MAX_PAGE_SIZE) limit = MAX_PAGE_SIZE;
 
     uint32_t now = (uint32_t)time(nullptr);
-    bool use_hour = start && (start < now - 2 * 24 * 3600);
+    bool use_day = start && (start < now - 180 * 24 * 3600);
+    bool use_hour = start && !use_day && (start < now - 2 * 24 * 3600);
 
     cJSON *o = cJSON_CreateObject();
     if (!o) return httpd_resp_send_500(req);
@@ -1624,8 +1625,10 @@ static esp_err_t recorder_data_get_handler(httpd_req_t *req) {
 
     std::vector<RecorderRawPoint> raw_points;
     std::vector<RecorderHourPoint> hour_points;
-    if (use_hour) {
-        esp_err_t err = data_recorder_get_hour(sensor, attr, start, end, limit, offset, hour_points);
+    if (use_day || use_hour) {
+        esp_err_t err = use_day
+            ? data_recorder_get_day(sensor, attr, start, end, limit, offset, hour_points)
+            : data_recorder_get_hour(sensor, attr, start, end, limit, offset, hour_points);
         if (err != ESP_OK) {
             cJSON_Delete(o);
             ESP_LOGE(TAG, "failed to read recorder hour page: %s", esp_err_to_name(err));
@@ -1640,18 +1643,18 @@ static esp_err_t recorder_data_get_handler(httpd_req_t *req) {
         }
     }
 
-    size_t point_count = use_hour ? hour_points.size() : raw_points.size();
+    size_t point_count = (use_hour || use_day) ? hour_points.size() : raw_points.size();
     if (!cJSON_AddBoolToObject(o, "has_more", point_count == limit)) {
         cJSON_Delete(o);
         ESP_LOGE(TAG, "failed to allocate recorder data pagination metadata");
         return httpd_resp_send_500(req);
     }
     cJSON *ts = cJSON_AddArrayToObject(o, "timestamp");
-    cJSON *values = use_hour ? nullptr : cJSON_AddArrayToObject(o, "value");
-    cJSON *avg = use_hour ? cJSON_AddArrayToObject(o, "avg") : nullptr;
-    cJSON *min = use_hour ? cJSON_AddArrayToObject(o, "min") : nullptr;
-    cJSON *max = use_hour ? cJSON_AddArrayToObject(o, "max") : nullptr;
-    if (!ts || (use_hour ? (!avg || !min || !max) : !values)) {
+    cJSON *values = (use_hour || use_day) ? nullptr : cJSON_AddArrayToObject(o, "value");
+    cJSON *avg = (use_hour || use_day) ? cJSON_AddArrayToObject(o, "avg") : nullptr;
+    cJSON *min = (use_hour || use_day) ? cJSON_AddArrayToObject(o, "min") : nullptr;
+    cJSON *max = (use_hour || use_day) ? cJSON_AddArrayToObject(o, "max") : nullptr;
+    if (!ts || ((use_hour || use_day) ? (!avg || !min || !max) : !values)) {
         cJSON_Delete(o);
         ESP_LOGE(TAG, "failed to allocate recorder data page arrays");
         return httpd_resp_send_500(req);
@@ -1667,7 +1670,7 @@ static esp_err_t recorder_data_get_handler(httpd_req_t *req) {
         return true;
     };
     bool arrays_ok = true;
-    if (use_hour) {
+    if (use_hour || use_day) {
         for (const auto &pt : hour_points) {
             if (!add_number(ts, (double)pt.timestamp) ||
                 !add_number(avg, pt.avg) || !add_number(min, pt.min) || !add_number(max, pt.max)) {
