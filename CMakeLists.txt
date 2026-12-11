@@ -111,10 +111,11 @@ endif()
 #   таблица: CONFIG_PARTITION_TABLE_CUSTOM_FILENAME из sdkconfig (живой файл
 #            перекрывает дефолты), затем из последнего задавшего её файла
 #            цепочки (пустая цепочка = sdkconfig.defaults);
-#   esp32       + partitions.csv              → «ESP32 4Mb OTA»
-#   esp32c6     + partitions_c6_8mb_ota.csv   → «ESP32-C6 8Mb OTA»
-#   esp32c6     + partitions_c6_4mb_noota.csv → «ESP32-C6 4Mb NoOTA»
-#   esp32s3     + partitions_s3_16mb_ota.csv  → «ESP32-S3 16Mb OTA»
+#   esp32       + partitions.csv                 → «ESP32 4Mb OTA»
+#   esp32       + partitions_esp32_4mb_noota.csv → «ESP32 4Mb NoOTA»
+#   esp32c6     + partitions_c6_8mb_ota.csv      → «ESP32-C6 8Mb OTA»
+#   esp32c6     + partitions_c6_4mb_noota.csv    → «ESP32-C6 4Mb NoOTA»
+#   esp32s3     + partitions_s3_16mb_ota.csv     → «ESP32-S3 16Mb OTA»
 # Неверная комбинация чипа и таблицы — ошибка сборки с подсказкой.
 set(_fw_sdkconfig_defaults "${SDKCONFIG_DEFAULTS}")
 if(NOT _fw_sdkconfig_defaults)
@@ -196,13 +197,17 @@ if(NOT _fw_target)
 endif()
 
 if(_fw_target STREQUAL "esp32")
-    if(_fw_partition AND NOT "${_fw_partition}" STREQUAL "partitions.csv")
+    if(NOT _fw_partition OR "${_fw_partition}" STREQUAL "partitions.csv")
+        set(FW_BOARD_NAME "ESP32 4Mb OTA")
+    elseif("${_fw_partition}" STREQUAL "partitions_esp32_4mb_noota.csv")
+        set(FW_BOARD_NAME "ESP32 4Mb NoOTA")
+    else()
         message(FATAL_ERROR
-            "Target esp32, но таблица разделов ${_fw_partition} (из ${_fw_partition_src}) — от ESP32-C6. "
-            "sdkconfig от другой цели: удалите sdkconfig, sdkconfig.old и папку build, затем пересоберите "
-            "вариант esp32-4mb-ota (build_firmware.ps1 -Variant esp32-4mb-ota).")
+            "Target esp32, но таблица разделов ${_fw_partition} (из ${_fw_partition_src}) не поддерживается. "
+            "Поддерживаемые таблицы: partitions.csv (ESP32 4Mb OTA) "
+            "и partitions_esp32_4mb_noota.csv (ESP32 4Mb NoOTA). "
+            "Удалите sdkconfig, sdkconfig.old и папку build, затем пересоберите нужный вариант.")
     endif()
-    set(FW_BOARD_NAME "ESP32 4Mb OTA")
 elseif(_fw_target STREQUAL "esp32c6")
     if("${_fw_partition}" STREQUAL "partitions_c6_8mb_ota.csv")
         set(FW_BOARD_NAME "ESP32-C6 8Mb OTA")

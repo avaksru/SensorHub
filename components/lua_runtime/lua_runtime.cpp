@@ -32,6 +32,7 @@
 #include "cJSON.h"
 #include "wifi_manager.h"
 
+#include "esp_event.h"
 #include "esp_http_client.h"
 #include "esp_crt_bundle.h"
 
@@ -139,7 +140,7 @@ static std::map<std::string, Res> s_results;         // lua-задача пиш�
 /* ------------------------------------------------------------------ */
 /* Очередь команд                                                      */
 /* ------------------------------------------------------------------ */
-enum CmdType { CMD_ADD = 1, CMD_DEL, CMD_RELOAD, CMD_TEST };
+enum CmdType { CMD_ADD = 1, CMD_DEL, CMD_RELOAD, CMD_TEST, CMD_NET_UP };
 
 struct Cmd {
     CmdType type;
@@ -2060,6 +2061,21 @@ static void handle_cmd(const Cmd &c) {
             do_test(c.file);
             if (c.done) xEventGroupSetBits(c.done, 1);
             break;
+        case CMD_NET_UP:
+            /* Сеть появилась — перепланировать все скрипты так, чтобы они
+               гарантированно выполнились на ближайшем тике планировщика.
+               last_run_ms сбрасываем на (now - interval - 1): разность
+               обязана быть >= interval независимо от того, сколько времени
+               прошло с момента загрузки. */
+            {
+                uint32_t now_ms = (uint32_t)(esp_timer_get_time() / 1000ULL);
+                for (auto &sc : s_scripts) {
+                    if (sc.compiled) sc.last_run_ms = now_ms - sc.interval_ms - 1;
+                }
+            }
+            ESP_LOGI(TAG, "IP_EVENT_STA_GOT_IP — перепланировка %u скриптов",
+                     (unsigned)s_scripts.size());
+            break;
     }
 }
 
@@ -2109,6 +2125,23 @@ static void dispatch_mqtt_message(const LuaMqttMessage &msg) {
     }
     s_current = "?";
     if (json) cJSON_Delete(json);
+}
+
+/* Обработчик события сети: когда STA получает IP (IP_EVENT_STA_GOT_IP),
+   посылаем в очередь Lua-задачи команду CMD_NET_UP. Lua-задача сбросит
+   last_run_ms у всех скриптов, и они выполнятся на ближайшем тике
+   планировщика — уже с работающей сетью. Весь доступ к Lua VM остаётся
+   внутри lua-задачи, как требует архитектуры. */
+static void lua_netif_event_handler(void *, esp_event_base_t base, int32_t id, void *) {
+    if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
+        if (s_cmd_q) {
+            Cmd c = {};
+            c.type = CMD_NET_UP;
+            /* Не блокируем обработчик события: если очередь переполнена,
+               скрипты просто выполнятся по обычному расписанию. */
+            (void)xQueueSend(s_cmd_q, &c, 0);
+        }
+    }
 }
 
 static void lua_task_fn(void *) {
@@ -2191,6 +2224,10 @@ esp_err_t lua_runtime_init(ISensorDataSource *src) {
     }
     s_cmd_q = xQueueCreate(24, sizeof(Cmd));
     if (!s_cmd_q) return ESP_ERR_NO_MEM;
+    /* При получении IP по STA — все скрипты выполнятся на ближайшем тике
+       планировщика, чтобы сетевые скрипты не ждали следующего интервала. */
+    esp_event_handler_instance_register(IP_EVENT, IP_EVENT_STA_GOT_IP,
+                                        lua_netif_event_handler, nullptr, nullptr);
     if (xTaskCreate(lua_task_fn, "lua_rt", 12288, nullptr, 4, &s_task) != pdPASS) return ESP_FAIL;
     ESP_LOGI(TAG, "Lua %s.%s запущена, свободная память: %u байт",
              LUA_VERSION_MAJOR, LUA_VERSION_MINOR, (unsigned)esp_get_free_heap_size());

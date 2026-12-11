@@ -6,7 +6,6 @@
         "board/esp32c6-builtin.cfg"
     ],
     "idf.customExtraVars": {
-        "OPENOCD_USB_ADAPTER_LOCATION": "1-11",
         "IDF_TARGET": "esp32c6",
         "IOT_SOLUTION_PATH": "C:\\GitHub\\AVAKS\\HOMEd\\esp-iot-solution"
     },
