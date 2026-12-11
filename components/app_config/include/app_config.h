@@ -69,6 +69,23 @@ struct SensorConfig {
     std::string sensor_id;
     std::string sensor_attr;
     std::string actuator_id;
+
+    /* Параметры погодозависимого виртуального термостата
+       (driver="virtual", type="THERMOSTAT_W").
+       curve — величина эквитермической кривой (0.1..5.0),
+       outdoor_sensor_id — уличный датчик температуры,
+       room_sensor_id — комнатный датчик температуры (опционально),
+       setpoint_id — элемент с заданной температурой в помещении (опционально),
+       room_factor_id — элемент с коэффициентом влияния (опционально). */
+    float curve = 1.0f;
+    std::string outdoor_sensor_id;
+    std::string outdoor_sensor_attr;
+    std::string room_sensor_id;
+    std::string room_sensor_attr;
+    std::string setpoint_id;
+    std::string setpoint_attr;
+    std::string room_factor_id;
+    std::string room_factor_attr;
 };
 
 

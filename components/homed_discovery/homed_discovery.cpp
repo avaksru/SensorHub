@@ -1,4 +1,4 @@
-#include "homed_discovery.h"
+﻿#include "homed_discovery.h"
 #include "app_config.h"
 #include "lua_runtime.h"
 #include "mqtt_manager.h"
@@ -9,6 +9,8 @@
 
 #include <map>
 #include <string>
+#include <vector>
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <cstdio>
@@ -34,7 +36,7 @@ static volatile bool s_layout_pending = true;
 static std::string s_text_layout_signature;
 static bool s_text_layout_signature_initialized = false;
 static volatile bool s_subscribed = false;
-static volatile bool s_mqtt_was_connected = false;  // для детектирования перехода disconnected -> connected
+static volatile bool s_mqtt_was_connected = false;  // РґР»СЏ РґРµС‚РµРєС‚РёСЂРѕРІР°РЅРёСЏ РїРµСЂРµС…РѕРґР° disconnected -> connected
 static homed_virtual_input_cb_t s_virtual_input_cb;
 
 static std::string make_device_name(const std::string &prefix, const std::string &chip_id) {
@@ -100,18 +102,63 @@ static std::string expose_name(const std::string &sensor_id, const std::string &
     return multi_attr ? sensor_id + "-" + attr : sensor_id;
 }
 
-static const char *expose_type(const SensorConfig &cfg) {
+static bool is_thermostat(const SensorConfig &cfg) {
+    return cfg.driver == "virtual" && (cfg.type == "THERMOSTAT_H" || cfg.type == "THERMOSTAT_W");
+}
+
+static std::vector<std::string> thermostat_attr_list(const SensorConfig &cfg) {
+    if (cfg.type == "THERMOSTAT_H")
+        return {"temperature", "target", "hysteresis", "state", "running"};
+    if (cfg.type == "THERMOSTAT_W") {
+        std::vector<std::string> attrs = {"outdoor", "supply", "curve", "factor", "running"};
+        if (!cfg.room_sensor_id.empty()) attrs.push_back("room");
+        if (!cfg.setpoint_id.empty()) attrs.push_back("target");
+        return attrs;
+    }
+    return {};
+}
+
+static bool thermostat_attr_controllable(const SensorConfig &cfg, const std::string &attr) {
+    if (cfg.type == "THERMOSTAT_H")
+        return attr == "running" || attr == "target" || attr == "hysteresis";
+    if (cfg.type == "THERMOSTAT_W")
+        return attr == "running" || attr == "curve" || attr == "factor";
+    return false;
+}
+
+static bool thermostat_attr_limits(const SensorConfig &cfg, const std::string &attr,
+                                   double &min, double &max, double &step) {
+    if (cfg.type == "THERMOSTAT_H") {
+        if (attr == "target") { min = 5; max = 35; step = 0.5; return true; }
+        if (attr == "hysteresis") { min = 0; max = 10; step = 0.5; return true; }
+    } else if (cfg.type == "THERMOSTAT_W") {
+        if (attr == "curve") { min = 0.1; max = 5.0; step = 0.1; return true; }
+        if (attr == "factor") { min = 0; max = 10; step = 0.1; return true; }
+    }
+    return false;
+}
+
+static const char *expose_type(const SensorConfig &cfg, const std::string &attr) {
     if (cfg.driver == "builtin" && cfg.type == "PIN") return "toggle";
     if (cfg.driver == "virtual" && cfg.type == "SWITCH") return "toggle";
     if (cfg.driver == "virtual" && cfg.type == "INPUT") return "number";
     if (cfg.driver == "builtin" && cfg.type == "GPIO_IN") return "binary";
+    if (is_thermostat(cfg)) {
+        if (attr == "running") return "toggle";
+        if (attr == "state") return "binary";
+        if (cfg.type == "THERMOSTAT_H" && (attr == "target" || attr == "hysteresis"))
+            return "number";
+        if (cfg.type == "THERMOSTAT_W" && (attr == "curve" || attr == "factor"))
+            return "number";
+        return "sensor";
+    }
     return "sensor";
 }
 
 static std::string infer_unit(const std::string &attr, const std::map<std::string, std::string> &units) {
     auto it = units.find(attr);
     if (it != units.end()) return it->second;
-    if (attr == "temperature" || attr.find("temp") != std::string::npos) return "°C";
+    if (attr == "temperature" || attr.find("temp") != std::string::npos) return "В°C";
     if (attr == "humidity" || attr == "hum") return "%";
     if (attr == "pressure") return "kPa";
     if (attr == "voltage") return "V";
@@ -165,13 +212,20 @@ void homed_discovery_publish_layout() {
     if (!mqtt_connected()) return;
     if (!s_manager) return;
 
-    const auto configs = s_manager->configs();
-    const auto readings = s_manager->latestReadings();
-    const auto text_readings = s_manager->latestTextReadings();
+    SensorManager::DiscoverySnapshot snapshot;
+    if (!s_manager->discoverySnapshot(snapshot)) {
+        ESP_LOGW(TAG, "layout snapshot allocation failed; will retry");
+        s_layout_pending = true;
+        return;
+    }
+    const auto &configs = snapshot.configs;
+    const auto &readings = snapshot.readings;
+    const auto &text_readings = snapshot.text_readings;
 
     track_text_layout(configs, text_readings);
 
     cJSON *root = cJSON_CreateObject();
+    if (!root) { ESP_LOGW(TAG, "layout JSON allocation failed; will retry"); s_layout_pending = true; return; }
     cJSON_AddStringToObject(root, "action", "updateDevice");
     cJSON_AddStringToObject(root, "device", s_device_id.c_str());
 
@@ -198,13 +252,25 @@ void homed_discovery_publish_layout() {
         const SensorTextDataMap *text_data_map = nullptr;
         if (text_it != text_readings.end()) text_data_map = &text_it->second;
 
-        /* Список атрибутов: из текущих показаний, иначе из units конфига */
+        /* Список атрибутов: из текущих показаний, иначе из units конфига.
+           Для виртуальных термостатов используем фиксированный список атрибутов,
+           чтобы каждый элемент термостата пробрасывался в HOMEd отдельно,
+           как и у обычных сенсоров (sensor_id-attr). */
         std::vector<std::string> attrs;
+        if (is_thermostat(cfg)) {
+            attrs = thermostat_attr_list(cfg);
+        }
         if (data_map) {
-            for (const auto &kv : *data_map) attrs.push_back(kv.first);
+            for (const auto &kv : *data_map) {
+                if (std::find(attrs.begin(), attrs.end(), kv.first) == attrs.end())
+                    attrs.push_back(kv.first);
+            }
         }
         if (text_data_map) {
-            for (const auto &kv : *text_data_map) attrs.push_back(kv.first);
+            for (const auto &kv : *text_data_map) {
+                if (std::find(attrs.begin(), attrs.end(), kv.first) == attrs.end())
+                    attrs.push_back(kv.first);
+            }
         }
         if (attrs.empty()) {
             for (const auto &uk : cfg.units) attrs.push_back(uk.first);
@@ -212,7 +278,6 @@ void homed_discovery_publish_layout() {
         if (attrs.empty()) {
             attrs.push_back(cfg.driver == "virtual" && cfg.type == "INPUT" ? "value" : cfg.id);
         }
-
         bool multi = attrs.size() > 1;
 
         for (const auto &attr : attrs) {
@@ -229,11 +294,12 @@ void homed_discovery_publish_layout() {
             if (text_data_map) textual = text_data_map->find(attr) != text_data_map->end();
 
             std::string title = expose_name(cfg.id, attr, multi);
-            const char *type = expose_type(cfg);
+            const char *type = expose_type(cfg, attr);
             const bool toggle = strcmp(type, "toggle") == 0;
-            const unsigned int switch_index = toggle ? ++switch_count : 0;
-            std::string name = toggle ? "switch_" + std::to_string(switch_index) : title;
-            std::string binding_name = toggle ? "status_" + std::to_string(switch_index) : name;
+            const bool thermostat_cfg = is_thermostat(cfg);
+            const unsigned int switch_index = (toggle && !thermostat_cfg) ? ++switch_count : 0;
+            std::string name = (toggle && !thermostat_cfg) ? "switch_" + std::to_string(switch_index) : title;
+            std::string binding_name = (toggle && !thermostat_cfg) ? "status_" + std::to_string(switch_index) : name;
 
             cJSON_AddItemToArray(exposes, cJSON_CreateString(name.c_str()));
 
@@ -244,10 +310,14 @@ void homed_discovery_publish_layout() {
             if (strcmp(type, "toggle") != 0)
                 cJSON_AddStringToObject(opt, "type", type);
             if (is_number) {
-                cJSON_AddNumberToObject(opt, "min", cfg.min);
-                cJSON_AddNumberToObject(opt, "max", cfg.max);
-                if (cfg.step > 0)
-                    cJSON_AddNumberToObject(opt, "step", cfg.step);
+                double num_min = cfg.min, num_max = cfg.max, num_step = cfg.step;
+                if (thermostat_cfg) {
+                    thermostat_attr_limits(cfg, attr, num_min, num_max, num_step);
+                }
+                cJSON_AddNumberToObject(opt, "min", num_min);
+                cJSON_AddNumberToObject(opt, "max", num_max);
+                if (num_step > 0)
+                    cJSON_AddNumberToObject(opt, "step", num_step);
             } else if (!textual) {
                 std::string unit = infer_unit(attr, cfg.units);
                 if (!unit.empty()) cJSON_AddStringToObject(opt, "unit", unit.c_str());
@@ -270,11 +340,11 @@ void homed_discovery_publish_layout() {
 
             std::string in_pattern, out_pattern;
             if (strcmp(type, "toggle") == 0 || strcmp(type, "binary") == 0) {
-                in_pattern = "{{ on if json." + cfg.id + ".state == 1 else off }}";
-                out_pattern = "{\"" + cfg.id + "\":{\"state\":{{ 1 if value == on else 0 }}}}";
+                in_pattern = "{{ on if json." + cfg.id + "." + attr + " == 1 else off }}";
+                out_pattern = "{\"" + cfg.id + "\":{\"" + attr + "\":{{ 1 if value == on else 0 }}}}";
             } else if (is_number) {
                 in_pattern = "{{ json." + cfg.id + "." + attr + " }}";
-                out_pattern = "{\"" + cfg.id + "\":{\"value\":{{ value }}}}";
+                out_pattern = "{\"" + cfg.id + "\":{\"" + attr + "\":{{ value }}}}";
             } else {
                 in_pattern = "{{ json." + cfg.id + "." + attr + " }}";
                 out_pattern = "{{ value }}";
@@ -284,6 +354,8 @@ void homed_discovery_publish_layout() {
             bool controllable = (cfg.driver == "builtin" && cfg.type == "PIN") ||
                                 (cfg.driver == "virtual" && cfg.type == "SWITCH") ||
                                 (cfg.driver == "virtual" && cfg.type == "INPUT");
+            if (thermostat_cfg && thermostat_attr_controllable(cfg, attr))
+                controllable = true;
             if (controllable) {
                 cJSON_AddStringToObject(bind, "outTopic", s_td_topic.c_str());
                 cJSON_AddStringToObject(bind, "outPattern", out_pattern.c_str());
@@ -314,9 +386,12 @@ void homed_discovery_publish_layout() {
         ESP_LOGI(TAG, "publish layout to %s", s_homed_cmd_topic.c_str());
         mqtt_manager_publish(s_homed_cmd_topic, str);
         cJSON_free(str);
+        s_layout_pending = false;
+    } else {
+        ESP_LOGW(TAG, "layout JSON serialization failed; will retry");
+        s_layout_pending = true;
     }
     cJSON_Delete(root);
-    s_layout_pending = false;
 }
 
 void homed_discovery_publish_telemetry(
@@ -325,12 +400,18 @@ void homed_discovery_publish_telemetry(
     if (!mqtt_connected()) return;
     if (!s_manager) return;
 
-    const auto configs = s_manager->configs();
-    const auto readings = s_manager->latestReadings();
-    const auto text_readings = s_manager->latestTextReadings();
+    SensorManager::DiscoverySnapshot snapshot;
+    if (!s_manager->discoverySnapshot(snapshot)) {
+        ESP_LOGW(TAG, "telemetry snapshot allocation failed; skipping publish");
+        return;
+    }
+    const auto &configs = snapshot.configs;
+    const auto &readings = snapshot.readings;
+    const auto &text_readings = snapshot.text_readings;
     track_text_layout(configs, text_readings);
 
     cJSON *root = cJSON_CreateObject();
+    if (!root) { ESP_LOGW(TAG, "telemetry JSON allocation failed; skipping publish"); return; }
     bool has_data = false;
     bool polled_has_data = false;
 
@@ -342,7 +423,7 @@ void homed_discovery_publish_telemetry(
 
         const SensorDataMap &data_map = it->second;
 
-        /* Вложенная структура: { "SCD40x": {"co2":..., "humidity":..., ...}, "lua": {...} } */
+        /* Р’Р»РѕР¶РµРЅРЅР°СЏ СЃС‚СЂСѓРєС‚СѓСЂР°: { "SCD40x": {"co2":..., "humidity":..., ...}, "lua": {...} } */
         cJSON *sensor_obj = cJSON_GetObjectItem(root, cfg.id.c_str());
         if (!sensor_obj) {
             sensor_obj = cJSON_CreateObject();
@@ -373,6 +454,7 @@ void homed_discovery_publish_telemetry(
                 if (was_polled) polled_has_data = true;
             }
         }
+
     }
 
     if (has_data && polled_has_data) {
@@ -417,7 +499,9 @@ void homed_discovery_handle_mqtt(const std::string &topic, const std::string &pa
             (cfg->driver == "builtin" && cfg->type == "PIN") ||
             (cfg->driver == "virtual" && cfg->type == "SWITCH");
         const bool virtual_input = cfg->driver == "virtual" && cfg->type == "INPUT";
-        if (!controllable && !virtual_input) continue;
+        const bool thermostat = cfg->driver == "virtual" &&
+                              (cfg->type == "THERMOSTAT_H" || cfg->type == "THERMOSTAT_W");
+        if (!controllable && !virtual_input && !thermostat) continue;
 
         cJSON *value_item = item;
         if (cJSON_IsObject(item)) {
@@ -461,6 +545,57 @@ void homed_discovery_handle_mqtt(const std::string &topic, const std::string &pa
                 ESP_LOGW(TAG, "failed to set virtual input %s", cfg->id.c_str());
             else
                 ESP_LOGI(TAG, "virtual input %s updated from MQTT", cfg->id.c_str());
+            continue;
+        }
+
+        if (thermostat) {
+            if (!s_manager) continue;
+            bool running_set = false, running = false;
+            bool curve_set = false; float curve = 0;
+            bool factor_set = false; float factor = 0;
+            bool target_set = false; float target = 0;
+            bool hysteresis_set = false; float hysteresis = 0;
+            if (cJSON_IsObject(item)) {
+                cJSON *v = cJSON_GetObjectItem(item, "running");
+                if (cJSON_IsBool(v) || cJSON_IsNumber(v)) {
+                    running_set = true;
+                    running = cJSON_IsTrue(v) || (cJSON_IsNumber(v) && v->valuedouble != 0);
+                }
+                /* обратная совместимость с HOMEd-термостатом */
+                v = cJSON_GetObjectItem(item, "systemMode");
+                if (cJSON_IsString(v)) {
+                    running_set = true;
+                    running = strcmp(v->valuestring, "off") != 0;
+                }
+                v = cJSON_GetObjectItem(item, "target");
+                if (cJSON_IsNumber(v)) {
+                    target_set = true;
+                    target = (float)v->valuedouble;
+                }
+                /* обратная совместимость с HOMEd-термостатом */
+                v = cJSON_GetObjectItem(item, "targetTemperature");
+                if (cJSON_IsNumber(v)) {
+                    target_set = true;
+                    target = (float)v->valuedouble;
+                    /* для погодозависимого термостата target — это setpoint_id INPUT */
+                    if (cfg->type == "THERMOSTAT_W" && !cfg->setpoint_id.empty() && s_virtual_input_cb) {
+                        char buffer[40];
+                        snprintf(buffer, sizeof(buffer), "%.10g", v->valuedouble);
+                        s_virtual_input_cb(cfg->setpoint_id, buffer);
+                    }
+                }
+                v = cJSON_GetObjectItem(item, "hysteresis");
+                if (cJSON_IsNumber(v)) { hysteresis_set = true; hysteresis = (float)v->valuedouble; }
+                v = cJSON_GetObjectItem(item, "curve");
+                if (cJSON_IsNumber(v)) { curve_set = true; curve = (float)v->valuedouble; }
+                v = cJSON_GetObjectItem(item, "factor");
+                if (cJSON_IsNumber(v)) { factor_set = true; factor = (float)v->valuedouble; }
+            }
+            if (cfg->type == "THERMOSTAT_W") {
+                const_cast<SensorManager*>(s_manager)->setWeatherThermostatRuntime(cfg->id, running_set, running, curve_set, curve, factor_set, factor);
+            } else {
+                const_cast<SensorManager*>(s_manager)->setThermostatRuntime(cfg->id, running_set, running, target_set, target, hysteresis_set, hysteresis);
+            }
             continue;
         }
 
@@ -521,7 +656,7 @@ static void service_timer_cb(void *arg) {
     (void)arg;
     bool connected = mqtt_connected();
 
-    // Детектируем переход disconnected -> connected (включая переподключение)
+    // Р”РµС‚РµРєС‚РёСЂСѓРµРј РїРµСЂРµС…РѕРґ disconnected -> connected (РІРєР»СЋС‡Р°СЏ РїРµСЂРµРїРѕРґРєР»СЋС‡РµРЅРёРµ)
     bool just_connected = connected && !s_mqtt_was_connected;
 
     if (connected) {
@@ -529,13 +664,13 @@ static void service_timer_cb(void *arg) {
             esp_err_t err = mqtt_manager_subscribe(s_td_topic);
             if (err == ESP_OK) {
                 s_subscribed = true;
-                /* При подключении/переподключении MQTT публикуем online с retain=1 */
+                /* РџСЂРё РїРѕРґРєР»СЋС‡РµРЅРёРё/РїРµСЂРµРїРѕРґРєР»СЋС‡РµРЅРёРё MQTT РїСѓР±Р»РёРєСѓРµРј online СЃ retain=1 */
                 homed_discovery_publish_availability(true, true);
             } else {
                 ESP_LOGW(TAG, "failed to subscribe to %s: %s", s_td_topic.c_str(), esp_err_to_name(err));
             }
         } else if (just_connected) {
-            // Уже подписаны, но это переподключение — публикуем online с retain=1
+            // РЈР¶Рµ РїРѕРґРїРёСЃР°РЅС‹, РЅРѕ СЌС‚Рѕ РїРµСЂРµРїРѕРґРєР»СЋС‡РµРЅРёРµ вЂ” РїСѓР±Р»РёРєСѓРµРј online СЃ retain=1
             homed_discovery_publish_availability(true, true);
         }
         if (s_layout_pending) homed_discovery_publish_layout();
@@ -551,7 +686,7 @@ static void availability_timer_cb(void *arg) {
     bool connected = mqtt_connected();
 
     if (connected) {
-        // Периодическая публикация online УБРАНА — публикуем только layout если нужно
+        // РџРµСЂРёРѕРґРёС‡РµСЃРєР°СЏ РїСѓР±Р»РёРєР°С†РёСЏ online РЈР‘Р РђРќРђ вЂ” РїСѓР±Р»РёРєСѓРµРј С‚РѕР»СЊРєРѕ layout РµСЃР»Рё РЅСѓР¶РЅРѕ
         if (s_layout_pending) homed_discovery_publish_layout();
     } else {
         s_subscribed = false;

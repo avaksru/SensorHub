@@ -580,9 +580,9 @@ static esp_err_t virtual_post_handler(httpd_req_t *req) {
     return httpd_resp_sendstr(req, "{\"status\":\"ok\"}");
 }
 
-/* POST /api/thermostat {"id":"…","running":true,"target":22.5,"hysteresis":1.0}
-   — изменить runtime-параметры виртуального термостата. Поля optional;
-   отсутствующие оставляют прежнее значение. Записывает JSON-состояние в
+/* POST /api/thermostat {"id":"…","running":true,"target":22.5,"hysteresis":1.0,"curve":1.2,"factor":1.0}
+   — изменить runtime-параметры виртуального термостата (THERMOSTAT_H или THERMOSTAT_W).
+   Поля optional; отсутствующие оставляют прежнее значение. Записывает JSON-состояние в
    virtual_state и сразу обновляет кэш телеметрии для web-интерфейса. */
 static esp_err_t thermostat_post_handler(httpd_req_t *req) {
     if (!s_manager) return httpd_resp_send_500(req);
@@ -596,11 +596,13 @@ static esp_err_t thermostat_post_handler(httpd_req_t *req) {
     std::string id = (cJSON_IsString(jid) && jid->valuestring[0]) ? jid->valuestring : "";
     SensorConfig thermostat_cfg;
     bool thermostat_found = false;
+    std::string thermostat_type;
     if (!id.empty())
         for (const auto &c : s_manager->configs())
-            if (c.driver == "virtual" && c.type == "THERMOSTAT_H" && c.id == id) {
+            if (c.driver == "virtual" && (c.type == "THERMOSTAT_H" || c.type == "THERMOSTAT_W") && c.id == id) {
                 thermostat_cfg = c;
                 thermostat_found = true;
+                thermostat_type = c.type;
                 break;
             }
     if (!thermostat_found) {
@@ -609,10 +611,13 @@ static esp_err_t thermostat_post_handler(httpd_req_t *req) {
         return ESP_FAIL;
     }
 
-    /* текущее runtime-состояние из virtual_state либо дефолты из конфигурации */
+    bool running_set = false, target_set = false, hysteresis_set = false, curve_set = false, factor_set = false;
+    bool running = true;
     float target = thermostat_cfg.target_temp;
     float hysteresis = thermostat_cfg.hysteresis;
-    bool running = true;
+    float curve = thermostat_cfg.curve;
+    float factor = 1.0f;
+
     std::string raw;
     if (virtual_state_get(id, raw) && !raw.empty()) {
         cJSON *st = cJSON_Parse(raw.c_str());
@@ -620,15 +625,19 @@ static esp_err_t thermostat_post_handler(httpd_req_t *req) {
             cJSON *v;
             if ((v = cJSON_GetObjectItem(st, "target")) && cJSON_IsNumber(v)) target = (float)v->valuedouble;
             if ((v = cJSON_GetObjectItem(st, "hysteresis")) && cJSON_IsNumber(v)) hysteresis = (float)v->valuedouble;
+            if ((v = cJSON_GetObjectItem(st, "curve")) && cJSON_IsNumber(v)) curve = (float)v->valuedouble;
+            if ((v = cJSON_GetObjectItem(st, "factor")) && cJSON_IsNumber(v)) factor = (float)v->valuedouble;
             if ((v = cJSON_GetObjectItem(st, "running")) && cJSON_IsBool(v)) running = cJSON_IsTrue(v);
             cJSON_Delete(st);
         }
     }
 
-    bool running_set = false, target_set = false, hysteresis_set = false;
     cJSON *running_value = cJSON_GetObjectItem(root, "running");
     cJSON *target_value = cJSON_GetObjectItem(root, "target");
     cJSON *hysteresis_value = cJSON_GetObjectItem(root, "hysteresis");
+    cJSON *curve_value = cJSON_GetObjectItem(root, "curve");
+    cJSON *factor_value = cJSON_GetObjectItem(root, "factor");
+
     if (running_value && (cJSON_IsBool(running_value) || cJSON_IsNumber(running_value))) {
         running_set = true;
         running = cJSON_IsTrue(running_value) ||
@@ -643,17 +652,40 @@ static esp_err_t thermostat_post_handler(httpd_req_t *req) {
         hysteresis_set = true;
         hysteresis = (float)hysteresis_value->valuedouble;
     }
-    if ((!running_set && !target_set && !hysteresis_set) ||
-        (running_value && !running_set) ||
-        (target_value && !target_set) ||
-        (hysteresis_value && !hysteresis_set)) {
-        cJSON_Delete(root);
-        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "invalid thermostat parameters");
-        return ESP_FAIL;
+    if (curve_value && cJSON_IsNumber(curve_value) && std::isfinite(curve_value->valuedouble)) {
+        curve_set = true;
+        curve = (float)curve_value->valuedouble;
+    }
+    if (factor_value && cJSON_IsNumber(factor_value) && std::isfinite(factor_value->valuedouble)) {
+        factor_set = true;
+        factor = (float)factor_value->valuedouble;
+    }
+
+    bool ok = false;
+    if (thermostat_type == "THERMOSTAT_H") {
+        if ((!running_set && !target_set && !hysteresis_set) ||
+            (running_value && !running_set) ||
+            (target_value && !target_set) ||
+            (hysteresis_value && !hysteresis_set)) {
+            cJSON_Delete(root);
+            httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "invalid thermostat parameters");
+            return ESP_FAIL;
+        }
+        ok = s_manager->setThermostatRuntime(id, running_set, running, target_set, target, hysteresis_set, hysteresis);
+    } else {
+        if ((!running_set && !curve_set && !factor_set) ||
+            (running_value && !running_set) ||
+            (curve_value && !curve_set) ||
+            (factor_value && !factor_set)) {
+            cJSON_Delete(root);
+            httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "invalid thermostat parameters");
+            return ESP_FAIL;
+        }
+        ok = s_manager->setWeatherThermostatRuntime(id, running_set, running, curve_set, curve, factor_set, factor);
     }
     cJSON_Delete(root);
 
-    if (!s_manager->setThermostatRuntime(id, running_set, running, target_set, target, hysteresis_set, hysteresis)) {
+    if (!ok) {
         httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "failed to set thermostat state");
         return ESP_FAIL;
     }
@@ -2021,6 +2053,7 @@ static esp_err_t supported_handler(httpd_req_t *req) {
         {"virtual", "INPUT"},       /* виртуальное поле ввода: переменная для Lua (число/текст/время) */
         {"virtual", "SWITCH"},      /* виртуальный переключатель без GPIO: тумблер в web, 0/1 в Lua */
         {"virtual", "THERMOSTAT_H"}, /* виртуальный термостат с гистерезисом: управляет выходом по температуре */
+        {"virtual", "THERMOSTAT_W"}, /* виртуальный термостат погодозависимый: расчет температуры теплоносителя */
     };
     for (auto &s : items) {
         cJSON *o = cJSON_CreateObject();
@@ -2125,6 +2158,21 @@ static esp_err_t config_post_handler(httpd_req_t *req) {
                 !s_manager->setThermostatRuntime(updated.id, false, false, true, updated.target_temp,
                                                  true, updated.hysteresis)) {
                 httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "thermostat update failed");
+                return ESP_FAIL;
+            }
+        }
+        for (const auto &updated : cfg.sensors) {
+            if (updated.driver != "virtual" || updated.type != "THERMOSTAT_W") continue;
+            bool apply_config_runtime = true;
+            for (const auto &old : previous) {
+                if (old.id != updated.id || old.driver != "virtual" || old.type != "THERMOSTAT_W") continue;
+                apply_config_runtime = old.curve != updated.curve;
+                break;
+            }
+            if (apply_config_runtime &&
+                !s_manager->setWeatherThermostatRuntime(updated.id, false, false, true, updated.curve,
+                                                        false, false)) {
+                httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "weather thermostat update failed");
                 return ESP_FAIL;
             }
         }

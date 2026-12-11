@@ -13,6 +13,12 @@
 
 class SensorManager : public ISensorDataSource {
 public:
+    struct DiscoverySnapshot {
+        std::vector<SensorConfig> configs;
+        std::map<std::string, SensorDataMap> readings;
+        std::map<std::string, SensorTextDataMap> text_readings;
+    };
+    bool discoverySnapshot(DiscoverySnapshot &out) const noexcept;
     bool init(const SensorSystemConfig &cfg);
     bool reload(const SensorSystemConfig &cfg);
 
@@ -36,6 +42,12 @@ public:
                               bool running_set, bool running,
                               bool target_set, float target,
                               bool hysteresis_set, float hysteresis);
+
+    /* Изменить runtime-параметры погодозависимого виртуального термостата. */
+    bool setWeatherThermostatRuntime(const std::string &id,
+                                     bool running_set, bool running,
+                                     bool curve_set, float curve,
+                                     bool factor_set, float factor);
 
     /* Записать значение виртуального поля ввода и сразу обновить числовой кэш,
        если значение является числом. */

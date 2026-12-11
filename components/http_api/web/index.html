@@ -566,6 +566,11 @@ body.net-off #tiles{opacity:.55}
       <label id="thHystLbl" style="display:none">Гистерезис, °C<input id="thHyst" type="number" value="1" step="0.1" min="0"></label>
       <label id="thSensLbl" class="w" style="display:none">Сенсор температуры (датчик — атрибут)<select id="thSens"></select></label>
       <label id="thActLbl" class="w" style="display:none">Управляемый элемент<select id="thAct"></select></label>
+      <label id="wthCurveLbl" style="display:none">Эквитермическая кривая<input id="wthCurve" type="number" value="1" step="0.1" min="0.1" max="5"></label>
+      <label id="wthOutdoorLbl" class="w" style="display:none">Уличный датчик температуры<select id="wthOutdoor"></select></label>
+      <label id="wthRoomLbl" class="w" style="display:none">Комнатный датчик температуры<select id="wthRoom"></select></label>
+      <label id="wthSetpointLbl" class="w" style="display:none">Заданная температура (INPUT)<select id="wthSetpoint"></select></label>
+      <label id="wthFactorLbl" class="w" style="display:none">Коэффициент влияния (INPUT)<select id="wthFactor"></select></label>
     </div>
     <datalist id="gp"></datalist>
     <div class="toggles">
@@ -650,13 +655,23 @@ for(const b of $('tabs').children)b.onclick=()=>{
 /* keep both thermostat fields across the two-second telemetry redraws */
 $('tiles').addEventListener('input',e=>{
   const th=e.target.closest('.th-tgt,.th-hyst');
-  if(!th)return;
-  const row=th.closest('.vinrow'),id=th.dataset.th;
+  if(th){
+    const row=th.closest('.vinrow'),id=th.dataset.th;
+    const draft=thermostatDraft[id]||(thermostatDraft[id]={
+      target:row.querySelector('.th-tgt').value,
+      hysteresis:row.querySelector('.th-hyst').value
+    });
+    draft[th.classList.contains('th-tgt')?'target':'hysteresis']=th.value;
+    return
+  }
+  const wth=e.target.closest('.wth-curve,.wth-factor');
+  if(!wth)return;
+  const row=wth.closest('.vinrow'),id=wth.dataset.wth;
   const draft=thermostatDraft[id]||(thermostatDraft[id]={
-    target:row.querySelector('.th-tgt').value,
-    hysteresis:row.querySelector('.th-hyst').value
+    curve:row.querySelector('.wth-curve').value,
+    factor:row.querySelector('.wth-factor').value
   });
-  draft[th.classList.contains('th-tgt')?'target':'hysteresis']=th.value;
+  draft[wth.classList.contains('wth-curve')?'curve':'factor']=wth.value;
 });
 
 /* --- сенсоры --- */
@@ -665,7 +680,7 @@ $('tiles').addEventListener('input',e=>{
     в web показываются как GPIO_out (relay) и GPIO_in (button) — см. TYPE_NAME) */
 const GPIO_TYPES={NTC:1,ADC:1,DS18B20:1,PIN:1,GPIO_IN:1};
 /* Отображаемые имена типов в web: в конфигурации внутреннее значение PIN/GPIO_IN не меняется */
-const TYPE_NAME={PIN:'GPIO_out (relay)',GPIO_IN:'GPIO_in (button)',INPUT:'ввод (переменная)',SWITCH:'переключатель (без GPIO)',THERMOSTAT_H:'термостат (гистерезис)'};
+const TYPE_NAME={PIN:'GPIO_out (relay)',GPIO_IN:'GPIO_in (button)',INPUT:'ввод (переменная)',SWITCH:'переключатель (без GPIO)',THERMOSTAT_H:'термостат (гистерезис)',THERMOSTAT_W:'термостат (погодозависимый)'};
 function drvCh(){
   $('typ').innerHTML=sup.filter(s=>s.backend===$('drv').value).map(s=>'<option value="'+H(s.type)+'">'+H(TYPE_NAME[s.type]||s.type)+'</option>').join('');
   updVis();
@@ -692,7 +707,9 @@ function updVis(){
   ['minLbl','maxLbl','stepLbl'].forEach(id=>$(id).style.display=showRange?'grid':'none');
   /* параметры термостата */
   const isTh=isVirt&&t==='THERMOSTAT_H';
+  const isWth=isVirt&&t==='THERMOSTAT_W';
   ['thTgtLbl','thHystLbl','thSensLbl','thActLbl'].forEach(id=>$(id).style.display=isTh?'grid':'none');
+  ['wthCurveLbl','wthOutdoorLbl','wthRoomLbl','wthSetpointLbl','wthFactorLbl'].forEach(id=>$(id).style.display=isWth?'grid':'none');
   if(isTh){
     const curSens=$('thSens').value;
     const curAct=$('thAct').value;
@@ -717,6 +734,31 @@ function updVis(){
     });
     $('thSens').innerHTML=sensOpts;
     $('thAct').innerHTML='<option value="">— выберите управляемый элемент —</option>'+cfg.sensors.filter(s=>(s.driver==='builtin'&&s.type==='PIN')||(s.driver==='virtual'&&s.type==='SWITCH')).map(s=>`<option value="${H(s.id)}" ${s.id===curAct?'selected':''}>${H(s.id)} (${H(TYPE_NAME[s.type]||s.type)})</option>`).join('');
+  }
+  if(isWth){
+    const makeOpts=(curVal,allowInput)=>{
+      const curId=curVal.split('||')[0]||'';
+      const curAttr=curVal.split('||')[1]||'';
+      let opts='<option value="">— не выбран —</option>';
+      cfg.sensors.forEach(s=>{
+        const teleData=tele[s.id]||{};
+        let attrs=Object.keys(teleData).filter(k=>k!=='running' && k!=='target' && k!=='curve' && k!=='factor' && k!=='state');
+        if(!attrs.length && s.driver==='virtual'&&(s.type==='INPUT'||s.type==='SWITCH')){
+          const attr=s.type==='SWITCH'?'state':'value';
+          attrs.push(attr);
+        }
+        if(allowInput && s.driver==='virtual' && s.type==='INPUT') attrs=['value'];
+        attrs.forEach(attr=>{
+          const selected=(s.id===curId && attr===curAttr)?' selected':'';
+          opts+=`<option value="${H(s.id)}||${H(attr)}"${selected}>${H(s.id)} — ${H(attr)}</option>`;
+        });
+      });
+      return opts;
+    };
+    $('wthOutdoor').innerHTML=makeOpts($('wthOutdoor').value,false);
+    $('wthRoom').innerHTML=makeOpts($('wthRoom').value,false);
+    $('wthSetpoint').innerHTML=makeOpts($('wthSetpoint').value,true);
+    $('wthFactor').innerHTML=makeOpts($('wthFactor').value,true);
   }
 }
 /* Типовые атрибуты и единицы по типу датчика — подставляются в поле «Единицы измерения» */
@@ -782,6 +824,8 @@ function render(){
       ?`программная переменная без GPIO${s.persist?' · сохраняется после перезагрузки':' · без сохранения (сброс)'} · чтение в Lua: virtual_get('${H(s.id)}')`
       :s.type==='THERMOSTAT_H'
         ?`термостат · цель ${H(num(s.target_temp))}°C ± ${H(num(s.hysteresis))}°C · сенсор ${H(s.sensor_id||'—')} — ${H(s.sensor_attr||'—')} · выход ${H(s.actuator_id||'—')}${s.persist?' · сохраняется':' · без сохранения (сброс)'} · Lua: thermostat_set('${H(s.id)}', running, target, hysteresis)`
+        :s.type==='THERMOSTAT_W'
+        ?`термостат погодозависимый · кривая ${H(num(s.curve))} · улица ${H(s.outdoor_sensor_id||'—')}${s.room_sensor_id?' · комната '+H(s.room_sensor_id):''}${s.persist?' · сохраняется':' · без сохранения (сброс)'} · Lua: weather_thermostat_set('${H(s.id)}', running, nil, nil, curve, factor)`
         :`программный переключатель без GPIO${s.persist?' · сохраняется после перезагрузки':' · без сохранения (перезагрузка → выкл)'} · в Lua: virtual_get('${H(s.id)}') или sensors.${H(s.id)}.state`)
     :GPIO_TYPES[s.type]?(s.type==='NTC'
       ?`пин ${H(s.gpio==null?'—':s.gpio)} · ${+(s.ntc_mode||2)===1?'NTC к питанию':'NTC к земле'} · B=${H(s.ntc_beta||3950)} · R25=${H(s.ntc_r25_ohm||10000)} · R=${H(s.ntc_fixed_ohm||10000)} Ω · Vdd=${H(s.ntc_vdd_mv||3300)} мВ`
@@ -956,6 +1000,28 @@ async function formSensor(){
     if(!o.sensor_id||!o.sensor_attr){toast('⚠ Выберите сенсор температуры (датчик и атрибут)');return null}
     if(!o.actuator_id){toast('⚠ Выберите управляемый элемент');return null}
   }
+  if(o.driver==='virtual'&&o.type==='THERMOSTAT_W'){
+    const cv=parseFloat($('wthCurve').value);
+    if(!Number.isFinite(cv)||cv<0.1||cv>5){toast('⚠ Кривая должна быть от 0.1 до 5.0');return null}
+    o.curve=cv;
+    const outdoorVal=$('wthOutdoor').value||'';
+    const [outdoorId,outdoorAttr='']=outdoorVal.split('||');
+    o.outdoor_sensor_id=outdoorId;
+    o.outdoor_sensor_attr=outdoorAttr;
+    if(!o.outdoor_sensor_id||!o.outdoor_sensor_attr){toast('⚠ Выберите уличный датчик температуры');return null}
+    const roomVal=$('wthRoom').value||'';
+    const [roomId,roomAttr='']=roomVal.split('||');
+    o.room_sensor_id=roomId;
+    o.room_sensor_attr=roomAttr;
+    const setpointVal=$('wthSetpoint').value||'';
+    const [setpointId,setpointAttr='']=setpointVal.split('||');
+    o.setpoint_id=setpointId;
+    o.setpoint_attr=setpointAttr;
+    const factorVal=$('wthFactor').value||'';
+    const [factorId,factorAttr='']=factorVal.split('||');
+    o.room_factor_id=factorId;
+    o.room_factor_attr=factorAttr;
+  }
   /* порядок атрибутов на карточке задаётся кнопкой «⇑» — при правке датчика сохраняем его */
   if(editI>=0&&cfg.sensors[editI]&&Array.isArray(cfg.sensors[editI].order))o.order=cfg.sensors[editI].order;
   return o;
@@ -1013,9 +1079,14 @@ function startEdit(i){
   $('scr').value=s.script||'';
   $('thTgt').value=Number.isFinite(s.target_temp)?num(s.target_temp):22;
   $('thHyst').value=Number.isFinite(s.hysteresis)?num(s.hysteresis):1;
+  $('wthCurve').value=Number.isFinite(s.curve)?num(s.curve):1;
   /* выпадающие списки sensor_id / sensor_attr / actuator_id обновятся в updVis() после установки typ */
   $('thSens').value=(s.sensor_id?(s.sensor_id+'||'+(s.sensor_attr||'')):'')||'';
   $('thAct').value=s.actuator_id||'';
+  $('wthOutdoor').value=(s.outdoor_sensor_id?(s.outdoor_sensor_id+'||'+(s.outdoor_sensor_attr||'')):'')||'';
+  $('wthRoom').value=(s.room_sensor_id?(s.room_sensor_id+'||'+(s.room_sensor_attr||'')):'')||'';
+  $('wthSetpoint').value=(s.setpoint_id?(s.setpoint_id+'||'+(s.setpoint_attr||'')):'')||'';
+  $('wthFactor').value=(s.room_factor_id?(s.room_factor_id+'||'+(s.room_factor_attr||'')):'')||'';
   $('fh').textContent='Редактирование: '+s.id;
   render();      /* подсветить редактируемую карточку за всплывающей формой */
   openForm();
@@ -1235,6 +1306,29 @@ $('tiles').onclick=e=>{
     POST('/api/thermostat',{id:thRun.dataset.th,running:!!+thRun.dataset.run}).then(r=>r?loadTele():toast('⚠ Не удалось'));
     return
   }
+  /* погодозависимый термостат: применить curve/factor */
+  const wthSet=e.target.closest('.wth-set');
+  if(wthSet){
+    const row=wthSet.closest('.vinrow');
+    const curve=parseFloat(row.querySelector('.wth-curve').value);
+    const factor=parseFloat(row.querySelector('.wth-factor').value);
+    if(!Number.isFinite(curve)||curve<0.1||curve>5){toast('⚠ Кривая от 0.1 до 5.0');return}
+    if(!Number.isFinite(factor)||factor<0||factor>10){toast('⚠ Коэффициент от 0 до 10');return}
+    const id=wthSet.dataset.wth;
+    POST('/api/thermostat',{id,curve,factor}).then(r=>{
+      if(!r){toast('⚠ Не удалось применить');return}
+      delete thermostatDraft[id];
+      tele[id]={...(tele[id]||{}),curve,factor};
+      render();loadTele();
+    });
+    return
+  }
+  /* погодозависимый термостат: старт/стоп */
+  const wthRun=e.target.closest('.wth-run');
+  if(wthRun){
+    POST('/api/thermostat',{id:wthRun.dataset.wth,running:!!+wthRun.dataset.run}).then(r=>r?loadTele():toast('⚠ Не удалось'));
+    return
+  }
   /* порядок атрибутов: «⇑» на строке — атрибут наверх (проверка до data-u: кнопка живёт в строке) */
   const tp=e.target.closest('[data-top]');
   if(tp)return pushTop(tp.dataset.s,tp.dataset.a);
@@ -1263,6 +1357,14 @@ $('tiles').addEventListener('keydown',e=>{
   }
   const i=e.target.closest('.vin');
   if(i&&i.dataset.v!==undefined&&e.key==='Enter'){e.preventDefault();vsave(i.dataset.v,i.value)}
+  const wth=e.target.closest('.wth-curve,.wth-factor');
+  if(wth&&e.key==='Enter'){
+    e.preventDefault();
+    const row=wth.closest('.vinrow');
+    const btn=row.querySelector('.wth-set');
+    if(btn)btn.click();
+    return
+  }
 });
 async function setUnit(sid,attr){
   const s=cfg.sensors.find(x=>x.id===sid);

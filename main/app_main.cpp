@@ -91,7 +91,14 @@ extern "C" void app_main(void)
         [](const std::string &id,
            bool running_set, bool running,
            bool target_set, float target,
-           bool hysteresis_set, float hysteresis) {
+           bool hysteresis_set, float hysteresis,
+           bool curve_set, float curve,
+           bool factor_set, float factor) {
+            if (curve_set || factor_set) {
+                return manager.setWeatherThermostatRuntime(id, running_set, running,
+                                                           curve_set, curve,
+                                                           factor_set, factor);
+            }
             return manager.setThermostatRuntime(id, running_set, running,
                                                 target_set, target,
                                                 hysteresis_set, hysteresis);

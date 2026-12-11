@@ -587,24 +587,41 @@ esp_err_t data_recorder_get_raw(const std::string &sensor, const std::string &at
                                 uint32_t start, uint32_t end, uint32_t limit, uint32_t offset,
                                 std::vector<RecorderRawPoint> &out) {
     out.clear();
-    std::vector<RecorderRawPoint> all;
     std::lock_guard<std::mutex> lock(s_mtx);
-    if (read_raw_points(sensor, attr, all) != ESP_OK) return ESP_FAIL;
+    std::string path = safe_filename(sensor, attr, "raw");
+    FILE *f = nullptr;
+    RawFileHeader hdr{};
+    if (file_exists(path.c_str())) {
+        f = fopen(path.c_str(), "rb");
+        if (!f) return ESP_FAIL;
+        if (read_header(f, &hdr) != ESP_OK || hdr.max_points == 0 ||
+            hdr.head >= hdr.max_points || hdr.count > hdr.max_points ||
+            hdr.max_points > (uint32_t)((LONG_MAX - (long)sizeof(hdr)) /
+                                        (long)sizeof(RecorderRawPoint))) {
+            fclose(f);
+            return ESP_FAIL;
+        }
+    }
     uint32_t t_end = end ? end : UINT32_MAX;
     size_t matched = 0;
-    size_t expected_out = limit ? std::min((size_t)limit, all.size() + s_pending_raw_points.size()) : all.size();
-    if (limit && !recorder_heap_check(expected_out * sizeof(RecorderRawPoint))) {
-        return ESP_ERR_NO_MEM;
-    }
     try {
-        if (limit) out.reserve(std::min((size_t)limit, all.size()));
-        for (const auto &pt : all) {
+        if (limit) out.reserve(limit);
+        uint32_t first_idx = hdr.max_points ? (hdr.head + hdr.max_points - hdr.count) % hdr.max_points : 0;
+        for (uint32_t i = 0; i < hdr.count; ++i) {
+            uint32_t idx = (first_idx + i) % hdr.max_points;
+            long file_offset = (long)sizeof(hdr) + (long)idx * (long)sizeof(RecorderRawPoint);
+            RecorderRawPoint pt{};
+            if (fseek(f, file_offset, SEEK_SET) != 0 || fread(&pt, sizeof(pt), 1, f) != 1) {
+                fclose(f);
+                return ESP_FAIL;
+            }
             if (start && pt.timestamp < start) continue;
             if (pt.timestamp > t_end) continue;
             if (matched++ < offset) continue;
             if (limit && out.size() >= limit) break;
             out.push_back(pt);
         }
+        if (f) fclose(f);
         auto pending = s_pending_raw_points.find(std::make_pair(sensor, attr));
         if (pending != s_pending_raw_points.end() && (!limit || out.size() < limit)) {
             for (const auto &pt : pending->second) {
@@ -616,6 +633,7 @@ esp_err_t data_recorder_get_raw(const std::string &sensor, const std::string &at
             }
         }
     } catch (const std::bad_alloc &) {
+        if (f) fclose(f);
         out.clear();
         return ESP_ERR_NO_MEM;
     }

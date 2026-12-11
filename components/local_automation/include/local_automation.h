@@ -70,6 +70,10 @@ struct AutomationAction {
     double thermostat_target = 0;
     bool thermostat_hysteresis_set = false;
     double thermostat_hysteresis = 0;
+    bool thermostat_curve_set = false;
+    double thermostat_curve = 0;
+    bool thermostat_factor_set = false;
+    double thermostat_factor = 0;
 };
 
 struct Automation {
@@ -92,7 +96,9 @@ public:
     using ThermostatCb = std::function<bool(const std::string &id,
                                             bool running_set, bool running,
                                             bool target_set, float target,
-                                            bool hysteresis_set, float hysteresis)>;
+                                            bool hysteresis_set, float hysteresis,
+                                            bool curve_set, float curve,
+                                            bool factor_set, float factor)>;
 
     LocalAutomation();
     ~LocalAutomation();
@@ -101,6 +107,7 @@ public:
                    MqttPublishCb publish, MqttSubscribeCb subscribe,
                    ControlCb control, GetSensorCb getSensor,
                    ThermostatCb thermostat = nullptr);
+    void setThermostatCb(ThermostatCb thermostat) { thermostat_ = thermostat; }
     esp_err_t load();
     esp_err_t save();
     esp_err_t clear();

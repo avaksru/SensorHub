@@ -1,6 +1,8 @@
 #include "sensor_manager.h"
 #include "local_automation.h"
 #include "mqtt_manager.h"
+#include "weather_thermostat.h"
+#include "thermostat_hysteresis.h"
 #include "adapter_esp_iot_bme280.h"
 #include "adapter_esp_iot_aht20.h"
 #include "adapter_esp_iot_sht3x.h"
@@ -85,6 +87,7 @@ static std::unique_ptr<GenericSensor> createSensor(const SensorConfig &cfg) {
         if (cfg.type == "INPUT")  return std::make_unique<VirtualInputAdapter>();
         if (cfg.type == "SWITCH") return std::make_unique<VirtualSwitchAdapter>();
         if (cfg.type == "THERMOSTAT_H") return std::make_unique<VirtualThermostatAdapter>();
+        if (cfg.type == "THERMOSTAT_W") return std::make_unique<VirtualWeatherThermostatAdapter>();
     }
     ESP_LOGW(TAG, "unsupported sensor driver/type: %s/%s", cfg.driver.c_str(), cfg.type.c_str());
     return nullptr;
@@ -143,6 +146,29 @@ bool SensorManager::reload(const SensorSystemConfig &cfg) {
         },
         [this](const std::string &actuator_id, int value) -> bool {
             return setControl(actuator_id, value);
+        }
+    );
+    VirtualWeatherThermostatAdapter::setReadCallback(
+        [this](const std::string &sensor_id, const std::string &sensor_attr, float &out) -> bool {
+            auto it = latest_.find(sensor_id);
+            if (it == latest_.end()) return false;
+            if (!sensor_attr.empty()) {
+                auto ait = it->second.find(sensor_attr);
+                if (ait != it->second.end()) {
+                    out = ait->second;
+                    return std::isfinite(out);
+                }
+                return false;
+            }
+            static const char *attrs[] = {"temperature", "temp", "t", "value"};
+            for (const char *attr : attrs) {
+                auto ait = it->second.find(attr);
+                if (ait != it->second.end()) {
+                    out = ait->second;
+                    return std::isfinite(out);
+                }
+            }
+            return false;
         }
     );
     return true;
@@ -316,6 +342,63 @@ bool SensorManager::setThermostatRuntime(const std::string &id,
     return true;
 }
 
+bool SensorManager::setWeatherThermostatRuntime(const std::string &id,
+                                              bool running_set, bool running,
+                                              bool curve_set, float curve,
+                                              bool factor_set, float factor) {
+    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    const SensorConfig *cfg = nullptr;
+    for (const auto &sc : cfg_.sensors) {
+        if (sc.driver == "virtual" && sc.type == "THERMOSTAT_W" && sc.id == id) { cfg = &sc; break; }
+    }
+    if (!cfg) return false;
+
+    float cur_curve = cfg->curve;
+    float cur_factor = 1.0f;
+    bool cur_running = true;
+    std::string raw;
+    if (virtual_state_get(id, raw) && !raw.empty()) {
+        cJSON *st = cJSON_Parse(raw.c_str());
+        if (st) {
+            cJSON *v;
+            if ((v = cJSON_GetObjectItem(st, "curve")) && cJSON_IsNumber(v))
+                cur_curve = (float)v->valuedouble;
+            if ((v = cJSON_GetObjectItem(st, "factor")) && cJSON_IsNumber(v))
+                cur_factor = (float)v->valuedouble;
+            if ((v = cJSON_GetObjectItem(st, "running")) && cJSON_IsBool(v))
+                cur_running = cJSON_IsTrue(v);
+            cJSON_Delete(st);
+        }
+    }
+    if (running_set) cur_running = running;
+    if (curve_set) cur_curve = std::round(curve * 100.0f) / 100.0f;
+    if (factor_set) cur_factor = std::round(factor * 100.0f) / 100.0f;
+
+    if (cur_curve < 0.1f) cur_curve = 0.1f;
+    if (cur_curve > 5.0f) cur_curve = 5.0f;
+    if (cur_factor < 0.0f) cur_factor = 0.0f;
+    if (cur_factor > 10.0f) cur_factor = 10.0f;
+
+    cJSON *st = cJSON_CreateObject();
+    cJSON_AddNumberToObject(st, "curve", cur_curve);
+    cJSON_AddNumberToObject(st, "factor", cur_factor);
+    cJSON_AddBoolToObject(st, "running", cur_running);
+    char *str = cJSON_PrintUnformatted(st);
+    cJSON_Delete(st);
+    if (!str) return false;
+    std::string json(str);
+    cJSON_free(str);
+
+    esp_err_t e = virtual_state_set(id, json, cfg->persist);
+    if (e != ESP_OK)
+        ESP_LOGW(TAG, "weather thermostat '%s': не удалось сохранить состояние (%s)", id.c_str(), esp_err_to_name(e));
+
+    latest_[id]["running"] = cur_running ? 1.0f : 0.0f;
+    latest_[id]["curve"] = std::round(cur_curve * 100.0f) / 100.0f;
+    latest_[id]["factor"] = std::round(cur_factor * 100.0f) / 100.0f;
+    return true;
+}
+
 bool SensorManager::reinitOne(const std::string &id) {
     std::lock_guard<std::recursive_mutex> lock(mtx_);
     for (auto &s : sensors_) {
@@ -352,6 +435,22 @@ std::map<std::string, SensorTextDataMap> SensorManager::latestTextReadings() con
 std::vector<SensorConfig> SensorManager::configs() const {
     std::lock_guard<std::recursive_mutex> lock(mtx_);
     return cfg_.sensors;
+}
+
+bool SensorManager::discoverySnapshot(DiscoverySnapshot &out) const noexcept {
+    try {
+        std::lock_guard<std::recursive_mutex> lock(mtx_);
+        DiscoverySnapshot snapshot;
+        snapshot.configs = cfg_.sensors;
+        snapshot.readings = latest_;
+        snapshot.text_readings = latest_text_;
+        out = std::move(snapshot);
+        return true;
+    } catch (const std::bad_alloc &) {
+        return false;
+    } catch (...) {
+        return false;
+    }
 }
 
 double SensorManager::roundForTelemetry(const std::string &sensor_id,

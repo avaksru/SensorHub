@@ -714,8 +714,13 @@ std::shared_ptr<AutomationAction> LocalAutomation::parseAction(cJSON *json) cons
         if (cJSON_IsNumber(tt)) { a->thermostat_target_set = true; a->thermostat_target = tt->valuedouble; }
         cJSON *th = cJSON_GetObjectItem(json, "hysteresis");
         if (cJSON_IsNumber(th)) { a->thermostat_hysteresis_set = true; a->thermostat_hysteresis = th->valuedouble; }
+        cJSON *tc = cJSON_GetObjectItem(json, "curve");
+        if (cJSON_IsNumber(tc)) { a->thermostat_curve_set = true; a->thermostat_curve = tc->valuedouble; }
+        cJSON *tf = cJSON_GetObjectItem(json, "factor");
+        if (cJSON_IsNumber(tf)) { a->thermostat_factor_set = true; a->thermostat_factor = tf->valuedouble; }
         if (a->endpoint.empty() ||
-            (!a->thermostat_running_set && !a->thermostat_target_set && !a->thermostat_hysteresis_set))
+            (!a->thermostat_running_set && !a->thermostat_target_set && !a->thermostat_hysteresis_set &&
+             !a->thermostat_curve_set && !a->thermostat_factor_set))
             return nullptr;
     }
     return a;
@@ -841,6 +846,8 @@ cJSON *LocalAutomation::serializeAction(const AutomationAction &a) const {
         if (a.thermostat_running_set) cJSON_AddBoolToObject(o, "running", a.thermostat_running);
         if (a.thermostat_target_set) cJSON_AddNumberToObject(o, "target", a.thermostat_target);
         if (a.thermostat_hysteresis_set) cJSON_AddNumberToObject(o, "hysteresis", a.thermostat_hysteresis);
+        if (a.thermostat_curve_set) cJSON_AddNumberToObject(o, "curve", a.thermostat_curve);
+        if (a.thermostat_factor_set) cJSON_AddNumberToObject(o, "factor", a.thermostat_factor);
     }
     return o;
 }
@@ -1331,9 +1338,13 @@ void LocalAutomation::runActions(const std::vector<std::shared_ptr<AutomationAct
                     const float value = static_cast<float>(numeric_value);
                     const bool target_set = prop == "target";
                     const bool hysteresis_set = prop == "hysteresis";
+                    const bool curve_set = prop == "curve";
+                    const bool factor_set = prop == "factor";
                     if (!thermostat_ ||
                         !thermostat_(sid, false, false, target_set, value,
-                                     hysteresis_set, value)) {
+                                     hysteresis_set, value,
+                                     curve_set, value,
+                                     factor_set, value)) {
                         ESP_LOGW(TAG, "thermostat action: failed to set %s for %s",
                                  prop.c_str(), sid.c_str());
                         break;
@@ -1401,7 +1412,9 @@ void LocalAutomation::runActions(const std::vector<std::shared_ptr<AutomationAct
                     thermostat_(endpoint,
                                 a->thermostat_running_set, a->thermostat_running,
                                 a->thermostat_target_set, (float)a->thermostat_target,
-                                a->thermostat_hysteresis_set, (float)a->thermostat_hysteresis);
+                                a->thermostat_hysteresis_set, (float)a->thermostat_hysteresis,
+                                a->thermostat_curve_set, (float)a->thermostat_curve,
+                                a->thermostat_factor_set, (float)a->thermostat_factor);
                 break;
             }
         }

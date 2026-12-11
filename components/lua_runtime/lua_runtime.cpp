@@ -371,16 +371,19 @@ static int l_virtual_set(lua_State *L) {
     return 1;
 }
 
-/* thermostat_set(id, running, target, hysteresis) — изменить runtime-параметры
-   виртуального термостата (THERMOSTAT_H). Параметры running/target/hysteresis
-   optional; nil — не менять. Состояние хранится в virtual_state (persist зависит
-   от настройки элемента). Возвращает true/false. */
+/* thermostat_set(id, running, target, hysteresis, curve, factor) — изменить runtime-параметры
+   виртуального термостата (THERMOSTAT_H или THERMOSTAT_W). Параметры optional;
+   nil — не менять. Для THERMOSTAT_H используются running/target/hysteresis,
+   для THERMOSTAT_W — running/curve/factor. Состояние хранится в virtual_state
+   (persist зависит от настройки элемента). Возвращает true/false. */
 static int l_thermostat_set(lua_State *L) {
     const char *id = luaL_checkstring(L, 1);
     bool has_running = false, running = false;
     bool has_target = false;
     bool has_hysteresis = false;
-    float target = 0.0f, hysteresis = 0.0f;
+    bool has_curve = false;
+    bool has_factor = false;
+    float target = 0.0f, hysteresis = 0.0f, curve = 0.0f, factor = 0.0f;
     if (lua_gettop(L) >= 2 && !lua_isnil(L, 2)) {
         has_running = true;
         running = lua_toboolean(L, 2);
@@ -393,14 +396,24 @@ static int l_thermostat_set(lua_State *L) {
         has_hysteresis = true;
         hysteresis = (float)luaL_checknumber(L, 4);
     }
+    if (lua_gettop(L) >= 5 && !lua_isnil(L, 5)) {
+        has_curve = true;
+        curve = (float)luaL_checknumber(L, 5);
+    }
+    if (lua_gettop(L) >= 6 && !lua_isnil(L, 6)) {
+        has_factor = true;
+        factor = (float)luaL_checknumber(L, 6);
+    }
 
     bool persist = false;
     const SensorConfig *cfg = nullptr;
+    std::string thermostat_type;
     if (s_src) {
         for (auto &c : s_src->configs()) {
-            if (c.driver == "virtual" && c.type == "THERMOSTAT_H" && c.id == id) {
+            if (c.driver == "virtual" && (c.type == "THERMOSTAT_H" || c.type == "THERMOSTAT_W") && c.id == id) {
                 cfg = &c;
                 persist = c.persist;
+                thermostat_type = c.type;
                 break;
             }
         }
@@ -408,32 +421,63 @@ static int l_thermostat_set(lua_State *L) {
     if (!cfg)
         return luaL_error(L, "thermostat_set: термостат '%s' не найден", id);
 
-    float cur_target = cfg->target_temp;
-    float cur_hysteresis = cfg->hysteresis;
-    bool cur_running = true;
-    std::string raw;
-    if (virtual_state_get(id, raw) && !raw.empty()) {
-        cJSON *root = cJSON_Parse(raw.c_str());
-        if (root) {
-            cJSON *v;
-            if ((v = cJSON_GetObjectItem(root, "target")) && cJSON_IsNumber(v))
-                cur_target = (float)v->valuedouble;
-            if ((v = cJSON_GetObjectItem(root, "hysteresis")) && cJSON_IsNumber(v))
-                cur_hysteresis = (float)v->valuedouble;
-            if ((v = cJSON_GetObjectItem(root, "running")) && cJSON_IsBool(v))
-                cur_running = cJSON_IsTrue(v);
-            cJSON_Delete(root);
+    cJSON *root = cJSON_CreateObject();
+    if (!root) return luaL_error(L, "thermostat_set: ошибка JSON");
+
+    if (thermostat_type == "THERMOSTAT_H") {
+        float cur_target = cfg->target_temp;
+        float cur_hysteresis = cfg->hysteresis;
+        bool cur_running = true;
+        std::string raw;
+        if (virtual_state_get(id, raw) && !raw.empty()) {
+            cJSON *st = cJSON_Parse(raw.c_str());
+            if (st) {
+                cJSON *v;
+                if ((v = cJSON_GetObjectItem(st, "target")) && cJSON_IsNumber(v))
+                    cur_target = (float)v->valuedouble;
+                if ((v = cJSON_GetObjectItem(st, "hysteresis")) && cJSON_IsNumber(v))
+                    cur_hysteresis = (float)v->valuedouble;
+                if ((v = cJSON_GetObjectItem(st, "running")) && cJSON_IsBool(v))
+                    cur_running = cJSON_IsTrue(v);
+                cJSON_Delete(st);
+            }
         }
+        if (has_target) cur_target = std::round(target * 100.0f) / 100.0f;
+        if (has_hysteresis) cur_hysteresis = std::round(hysteresis * 100.0f) / 100.0f;
+        if (has_running) cur_running = running;
+        cJSON_AddNumberToObject(root, "target", cur_target);
+        cJSON_AddNumberToObject(root, "hysteresis", cur_hysteresis);
+        cJSON_AddBoolToObject(root, "running", cur_running);
+    } else {
+        float cur_curve = cfg->curve;
+        float cur_factor = 1.0f;
+        bool cur_running = true;
+        std::string raw;
+        if (virtual_state_get(id, raw) && !raw.empty()) {
+            cJSON *st = cJSON_Parse(raw.c_str());
+            if (st) {
+                cJSON *v;
+                if ((v = cJSON_GetObjectItem(st, "curve")) && cJSON_IsNumber(v))
+                    cur_curve = (float)v->valuedouble;
+                if ((v = cJSON_GetObjectItem(st, "factor")) && cJSON_IsNumber(v))
+                    cur_factor = (float)v->valuedouble;
+                if ((v = cJSON_GetObjectItem(st, "running")) && cJSON_IsBool(v))
+                    cur_running = cJSON_IsTrue(v);
+                cJSON_Delete(st);
+            }
+        }
+        if (has_curve) cur_curve = std::round(curve * 100.0f) / 100.0f;
+        if (has_factor) cur_factor = std::round(factor * 100.0f) / 100.0f;
+        if (has_running) cur_running = running;
+        if (cur_curve < 0.1f) cur_curve = 0.1f;
+        if (cur_curve > 5.0f) cur_curve = 5.0f;
+        if (cur_factor < 0.0f) cur_factor = 0.0f;
+        if (cur_factor > 10.0f) cur_factor = 10.0f;
+        cJSON_AddNumberToObject(root, "curve", cur_curve);
+        cJSON_AddNumberToObject(root, "factor", cur_factor);
+        cJSON_AddBoolToObject(root, "running", cur_running);
     }
 
-    if (has_target) cur_target = std::round(target * 100.0f) / 100.0f;
-    if (has_hysteresis) cur_hysteresis = std::round(hysteresis * 100.0f) / 100.0f;
-    if (has_running) cur_running = running;
-
-    cJSON *root = cJSON_CreateObject();
-    cJSON_AddNumberToObject(root, "target", cur_target);
-    cJSON_AddNumberToObject(root, "hysteresis", cur_hysteresis);
-    cJSON_AddBoolToObject(root, "running", cur_running);
     char *str = cJSON_PrintUnformatted(root);
     cJSON_Delete(root);
     if (!str) return luaL_error(L, "thermostat_set: ошибка JSON");
@@ -1896,6 +1940,7 @@ static bool vm_open(void) {
     lua_register(s_L, "virtual_get", l_virtual_get);
     lua_register(s_L, "virtual_set", l_virtual_set);
     lua_register(s_L, "thermostat_set", l_thermostat_set);
+    lua_register(s_L, "weather_thermostat_set", l_thermostat_set);
     lua_register(s_L, "mqtt_publish", l_mqtt_publish);
     lua_register(s_L, "mqtt_connected", l_mqtt_connected);
     lua_register(s_L, "mqtt_subscribe", l_mqtt_subscribe);
