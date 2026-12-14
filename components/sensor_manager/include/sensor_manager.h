@@ -56,12 +56,12 @@ public:
     bool setVirtualInput(const std::string &id, const std::string &value);
 
     /* Переинициализировать один датчик по id без пересоздания всех шин
-       (в отличие от reload()). Датчики, не проинициализировавшиеся при
-       старте, всё равно остаются в списке и переинициализируются по
-       расписанию автоматически; этот метод нужен для принудительного
-       перезапуска "здесь и сейчас". Возвращает false, если id не найден
-       или init() не прошёл. */
-    bool reinitOne(const std::string &id);
+       (в отличие от reload()), обновить его конфигурацию внутри менеджера
+       и сразу выполнить опрос. Для Lua-сенсоров после инициализации
+       принудительно выполняется on_update(). Свежие показания попадают
+       в кэш и, при включённом HOMEd Discovery, публикуются через MQTT.
+       Возвращает false, если id не найден или init()/опрос не прошёл. */
+    bool reinitAndPollOne(const std::string &id, const SensorConfig &new_cfg);
 
     /* ISensorDataSource */
     std::map<std::string, SensorDataMap> latestReadings() const override;

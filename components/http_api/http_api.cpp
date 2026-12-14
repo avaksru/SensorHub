@@ -2160,6 +2160,132 @@ static esp_err_t config_get_handler(httpd_req_t *req) {
     return httpd_resp_send(req, json.c_str(), json.size());
 }
 
+static bool float_eq(float a, float b, float eps = 0.001f) {
+    return std::fabs(a - b) <= eps;
+}
+
+static bool sensor_values_equal(const SensorConfig &p, const SensorConfig &c)
+{
+    if (p.i2c_addr != c.i2c_addr) return false;
+    if (p.poll_interval_ms != c.poll_interval_ms) return false;
+    if (p.ntc_mode != c.ntc_mode || p.ntc_beta != c.ntc_beta ||
+        p.ntc_r25_ohm != c.ntc_r25_ohm || p.ntc_fixed_ohm != c.ntc_fixed_ohm ||
+        p.ntc_vdd_mv != c.ntc_vdd_mv) return false;
+    if (p.invert != c.invert || p.persist != c.persist ||
+        p.in_mode != c.in_mode || p.in_level != c.in_level ||
+        p.deb_ms != c.deb_ms || p.homed_discovery != c.homed_discovery) return false;
+    if (!float_eq(p.target_temp, c.target_temp) ||
+        !float_eq(p.hysteresis, c.hysteresis) ||
+        !float_eq(p.curve, c.curve)) return false;
+    if (std::fabs(p.min - c.min) > 0.001 || std::fabs(p.max - c.max) > 0.001 ||
+        std::fabs(p.step - c.step) > 0.001) return false;
+    if (p.sensor_id != c.sensor_id || p.sensor_attr != c.sensor_attr ||
+        p.actuator_id != c.actuator_id) return false;
+    if (p.outdoor_sensor_id != c.outdoor_sensor_id || p.outdoor_sensor_attr != c.outdoor_sensor_attr ||
+        p.room_sensor_id != c.room_sensor_id || p.room_sensor_attr != c.room_sensor_attr ||
+        p.setpoint_id != c.setpoint_id || p.setpoint_attr != c.setpoint_attr ||
+        p.room_factor_id != c.room_factor_id || p.room_factor_attr != c.room_factor_attr) return false;
+    if (p.script != c.script) return false;
+    if (p.units != c.units || p.precision != c.precision || p.order != c.order) return false;
+    return true;
+}
+
+static bool sensor_struct_equal(const SensorConfig &a, const SensorConfig &b)
+{
+    if (a.id != b.id || a.driver != b.driver || a.type != b.type) return false;
+    if (a.bus != b.bus || a.sda_gpio != b.sda_gpio || a.scl_gpio != b.scl_gpio) return false;
+    if (a.gpio != b.gpio || a.ds_index != b.ds_index || a.ds_addr != b.ds_addr) return false;
+    return true;
+}
+
+static void log_config_diff(const SensorConfig &p, const SensorConfig &c, const char *id)
+{
+    if (p.id != c.id) ESP_LOGW(TAG, "diff %s: id", id);
+    if (p.driver != c.driver) ESP_LOGW(TAG, "diff %s: driver", id);
+    if (p.type != c.type) ESP_LOGW(TAG, "diff %s: type", id);
+    if (p.bus != c.bus) ESP_LOGW(TAG, "diff %s: bus", id);
+    if (p.sda_gpio != c.sda_gpio) ESP_LOGW(TAG, "diff %s: sda_gpio %d vs %d", id, p.sda_gpio, c.sda_gpio);
+    if (p.scl_gpio != c.scl_gpio) ESP_LOGW(TAG, "diff %s: scl_gpio %d vs %d", id, p.scl_gpio, c.scl_gpio);
+    if (p.gpio != c.gpio) ESP_LOGW(TAG, "diff %s: gpio %d vs %d", id, p.gpio, c.gpio);
+    if (p.ds_index != c.ds_index) ESP_LOGW(TAG, "diff %s: ds_index", id);
+    if (p.ds_addr != c.ds_addr) ESP_LOGW(TAG, "diff %s: ds_addr", id);
+    if (p.i2c_addr != c.i2c_addr) ESP_LOGW(TAG, "diff %s: i2c_addr 0x%02X vs 0x%02X", id, p.i2c_addr, c.i2c_addr);
+    if (p.poll_interval_ms != c.poll_interval_ms) ESP_LOGW(TAG, "diff %s: poll_interval_ms %u vs %u", id, p.poll_interval_ms, c.poll_interval_ms);
+    if (p.ntc_mode != c.ntc_mode) ESP_LOGW(TAG, "diff %s: ntc_mode", id);
+    if (p.ntc_beta != c.ntc_beta) ESP_LOGW(TAG, "diff %s: ntc_beta", id);
+    if (p.ntc_r25_ohm != c.ntc_r25_ohm) ESP_LOGW(TAG, "diff %s: ntc_r25_ohm", id);
+    if (p.ntc_fixed_ohm != c.ntc_fixed_ohm) ESP_LOGW(TAG, "diff %s: ntc_fixed_ohm", id);
+    if (p.ntc_vdd_mv != c.ntc_vdd_mv) ESP_LOGW(TAG, "diff %s: ntc_vdd_mv", id);
+    if (p.invert != c.invert) ESP_LOGW(TAG, "diff %s: invert", id);
+    if (p.persist != c.persist) ESP_LOGW(TAG, "diff %s: persist", id);
+    if (p.in_mode != c.in_mode) ESP_LOGW(TAG, "diff %s: in_mode", id);
+    if (p.in_level != c.in_level) ESP_LOGW(TAG, "diff %s: in_level", id);
+    if (p.deb_ms != c.deb_ms) ESP_LOGW(TAG, "diff %s: deb_ms", id);
+    if (p.homed_discovery != c.homed_discovery) ESP_LOGW(TAG, "diff %s: homed_discovery", id);
+    if (!float_eq(p.target_temp, c.target_temp)) ESP_LOGW(TAG, "diff %s: target_temp %.4f vs %.4f", id, p.target_temp, c.target_temp);
+    if (!float_eq(p.hysteresis, c.hysteresis)) ESP_LOGW(TAG, "diff %s: hysteresis %.4f vs %.4f", id, p.hysteresis, c.hysteresis);
+    if (!float_eq(p.curve, c.curve)) ESP_LOGW(TAG, "diff %s: curve %.4f vs %.4f", id, p.curve, c.curve);
+    if (std::fabs(p.min - c.min) > 0.001) ESP_LOGW(TAG, "diff %s: min %.4f vs %.4f", id, p.min, c.min);
+    if (std::fabs(p.max - c.max) > 0.001) ESP_LOGW(TAG, "diff %s: max %.4f vs %.4f", id, p.max, c.max);
+    if (std::fabs(p.step - c.step) > 0.001) ESP_LOGW(TAG, "diff %s: step %.4f vs %.4f", id, p.step, c.step);
+    if (p.sensor_id != c.sensor_id) ESP_LOGW(TAG, "diff %s: sensor_id '%s' vs '%s'", id, p.sensor_id.c_str(), c.sensor_id.c_str());
+    if (p.sensor_attr != c.sensor_attr) ESP_LOGW(TAG, "diff %s: sensor_attr '%s' vs '%s'", id, p.sensor_attr.c_str(), c.sensor_attr.c_str());
+    if (p.actuator_id != c.actuator_id) ESP_LOGW(TAG, "diff %s: actuator_id '%s' vs '%s'", id, p.actuator_id.c_str(), c.actuator_id.c_str());
+    if (p.outdoor_sensor_id != c.outdoor_sensor_id) ESP_LOGW(TAG, "diff %s: outdoor_sensor_id", id);
+    if (p.outdoor_sensor_attr != c.outdoor_sensor_attr) ESP_LOGW(TAG, "diff %s: outdoor_sensor_attr", id);
+    if (p.room_sensor_id != c.room_sensor_id) ESP_LOGW(TAG, "diff %s: room_sensor_id", id);
+    if (p.room_sensor_attr != c.room_sensor_attr) ESP_LOGW(TAG, "diff %s: room_sensor_attr", id);
+    if (p.setpoint_id != c.setpoint_id) ESP_LOGW(TAG, "diff %s: setpoint_id", id);
+    if (p.setpoint_attr != c.setpoint_attr) ESP_LOGW(TAG, "diff %s: setpoint_attr", id);
+    if (p.room_factor_id != c.room_factor_id) ESP_LOGW(TAG, "diff %s: room_factor_id", id);
+    if (p.room_factor_attr != c.room_factor_attr) ESP_LOGW(TAG, "diff %s: room_factor_attr", id);
+    if (p.script != c.script) ESP_LOGW(TAG, "diff %s: script '%s' vs '%s'", id, p.script.c_str(), c.script.c_str());
+    if (p.units != c.units) ESP_LOGW(TAG, "diff %s: units", id);
+    if (p.precision != c.precision) ESP_LOGW(TAG, "diff %s: precision", id);
+    if (p.order != c.order) ESP_LOGW(TAG, "diff %s: order", id);
+}
+
+static bool find_single_changed_sensor(const std::vector<SensorConfig> &prev,
+                                       const std::vector<SensorConfig> &cur,
+                                       std::string &changed_id)
+{
+    changed_id.clear();
+    ESP_LOGI(TAG, "find_single_changed_sensor: prev=%u cur=%u", (unsigned)prev.size(), (unsigned)cur.size());
+    if (prev.size() != cur.size()) return false;
+    std::map<std::string, size_t> prev_idx, cur_idx;
+    for (size_t i = 0; i < prev.size(); i++) prev_idx[prev[i].id] = i;
+    for (size_t i = 0; i < cur.size(); i++) cur_idx[cur[i].id] = i;
+    if (prev_idx.size() != cur_idx.size()) {
+        ESP_LOGW(TAG, "find_single_changed_sensor: duplicate ids");
+        return false;
+    }
+    for (const auto &kv : prev_idx) {
+        if (!cur_idx.count(kv.first)) {
+            ESP_LOGW(TAG, "find_single_changed_sensor: id %s removed", kv.first.c_str());
+            return false;
+        }
+    }
+
+    int changed = 0;
+    for (const auto &kv : prev_idx) {
+        const SensorConfig &p = prev[kv.second];
+        const SensorConfig &c = cur[cur_idx[kv.first]];
+        if (sensor_struct_equal(p, c) && sensor_values_equal(p, c)) {
+            ESP_LOGI(TAG, "find_single_changed_sensor: %s unchanged", kv.first.c_str());
+            continue;
+        }
+        ESP_LOGI(TAG, "find_single_changed_sensor: %s CHANGED", kv.first.c_str());
+        log_config_diff(p, c, kv.first.c_str());
+        if (!sensor_struct_equal(p, c)) {
+            ESP_LOGW(TAG, "find_single_changed_sensor: %s changed struct -> full reload", kv.first.c_str());
+            return false;
+        }
+        changed++;
+        changed_id = kv.first;
+    }
+    ESP_LOGI(TAG, "find_single_changed_sensor: changed_count=%d selected='%s'", changed, changed_id.c_str());
+    return changed;
+}
 static esp_err_t config_post_handler(httpd_req_t *req) {
     std::string body = read_body(req);
     SensorSystemConfig cfg;
@@ -2173,9 +2299,25 @@ static esp_err_t config_post_handler(httpd_req_t *req) {
         return ESP_FAIL;
     }
     if (s_manager) {
-        if (!s_manager->reload(cfg)) {
-            httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "sensor reload failed");
-            return ESP_FAIL;
+        std::string changed_id;
+        int changed_count = find_single_changed_sensor(previous, cfg.sensors, changed_id);
+        if (changed_count == 1) {
+            const SensorConfig *new_cfg = nullptr;
+            for (const auto &sc : cfg.sensors) {
+                if (sc.id == changed_id) { new_cfg = &sc; break; }
+            }
+            if (new_cfg && !s_manager->reinitAndPollOne(changed_id, *new_cfg)) {
+                ESP_LOGW(TAG, "config_post: reinitAndPollOne failed for %s", changed_id.c_str());
+            }
+        } else if (changed_count > 1 || previous.empty()) {
+            /* 0 изменений — конфиг совпал с текущим, ничего не делаем.
+               >1 — затронуты несколько датчиков или шины, нужен полный reload. */
+            if (!s_manager->reload(cfg)) {
+                httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "sensor reload failed");
+                return ESP_FAIL;
+            }
+        } else {
+            ESP_LOGI(TAG, "config_post: no sensor changes, skip reload");
         }
         /* Согласовать virtual_state с изменённой конфигурацией: при включении
            persist текущее значение виртуального элемента сохранится в NVS,

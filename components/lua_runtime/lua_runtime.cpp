@@ -140,7 +140,7 @@ static std::map<std::string, Res> s_results;         // lua-задача пиш�
 /* ------------------------------------------------------------------ */
 /* Очередь команд                                                      */
 /* ------------------------------------------------------------------ */
-enum CmdType { CMD_ADD = 1, CMD_DEL, CMD_RELOAD, CMD_TEST, CMD_NET_UP };
+enum CmdType { CMD_ADD = 1, CMD_DEL, CMD_RELOAD, CMD_TEST, CMD_RUN_ONCE, CMD_NET_UP };
 
 struct Cmd {
     CmdType type;
@@ -1988,6 +1988,50 @@ static bool vm_open(void) {
 static std::mutex s_test_mtx;
 static LuaTestResult s_test;
 
+/* Принудительный запуск on_update() уже зарегистрированного скрипта по id.
+   Результат пишется в s_test (под s_test_mtx), last_run_ms обновляется,
+   чтобы run_due() не дернул скрипт повторно сразу после этого вызова. */
+static void do_run_once(const std::string &id) {
+    LuaTestResult res;
+    push_sensors_table();
+    ScriptCtx *found = nullptr;
+    for (auto &sc : s_scripts) if (sc.id == id) { found = &sc; break; }
+    RunOut r;
+    if (found && found->compiled) {
+        const int64_t t0_us = esp_timer_get_time();
+        r = run_script(found->id);
+        const int64_t exec_us = esp_timer_get_time() - t0_us;
+        found->last_run_ms = (uint32_t)(esp_timer_get_time() / 1000ULL);
+        {
+            std::lock_guard<std::mutex> l(s_res_mtx);
+            Res &d = s_results[found->id];
+            d.file = found->file;
+            d.last_us = exec_us;
+            if (exec_us > d.max_us) d.max_us = exec_us;
+            if (r.has) {
+                d.has = true;
+                d.data = r.data;
+                d.text_data = r.text_data;
+                d.error.clear();
+                found->error.clear();
+            } else if (!r.error.empty()) {
+                d.error = r.error;
+                found->error = r.error;
+            }
+        }
+        if (!r.error.empty()) ESP_LOGW(TAG, "%s: %s", found->id.c_str(), r.error.c_str());
+    } else {
+        r.error = found ? "скрипт не скомпилирован" : "скрипт не зарегистрирован";
+    }
+    res.ran = true;
+    res.ok = r.error.empty() && r.has;
+    res.result = r.data;
+    res.text_result = r.text_data;
+    res.error = r.error;
+    std::lock_guard<std::mutex> l(s_test_mtx);
+    s_test = res;
+}
+
 /* Разовый запуск: зарегистрированный скрипт — «как в работе»;
    незарегистрированный — компилируется во временное окружение. */
 static void do_test(const std::string &file) {
@@ -2059,6 +2103,10 @@ static void handle_cmd(const Cmd &c) {
         }
         case CMD_TEST:
             do_test(c.file);
+            if (c.done) xEventGroupSetBits(c.done, 1);
+            break;
+        case CMD_RUN_ONCE:
+            do_run_once(c.id);
             if (c.done) xEventGroupSetBits(c.done, 1);
             break;
         case CMD_NET_UP:
@@ -2368,6 +2416,47 @@ void lua_runtime_test_script(const std::string &file, LuaTestResult &out) {
         out.error = "тест не завершился за 3 с";
     }
     vEventGroupDelete(ev);
+}
+
+bool lua_runtime_run_once(const std::string &id, SensorDataMap &out,
+                          SensorTextDataMap &text_out, std::string *error) {
+    out.clear();
+    text_out.clear();
+    if (error) error->clear();
+    if (!s_task || !s_cmd_q) {
+        if (error) *error = "Lua-среда не запущена";
+        return false;
+    }
+    EventGroupHandle_t ev = xEventGroupCreate();
+    if (!ev) {
+        if (error) *error = "не хватает памяти для run_once";
+        return false;
+    }
+    Cmd c = {};
+    c.type = CMD_RUN_ONCE;
+    copy_str(c.id, sizeof(c.id), id);
+    c.done = ev;
+    if (xQueueSend(s_cmd_q, &c, pdMS_TO_TICKS(50)) != pdPASS) {
+        vEventGroupDelete(ev);
+        if (error) *error = "очередь Lua-задачи переполнена";
+        return false;
+    }
+    EventBits_t bits = xEventGroupWaitBits(ev, 1, pdTRUE, pdFALSE, pdMS_TO_TICKS(3000));
+    bool ok = false;
+    if (bits & 1) {
+        std::lock_guard<std::mutex> l(s_test_mtx);
+        if (s_test.ran && s_test.ok) {
+            out = s_test.result;
+            text_out = s_test.text_result;
+            ok = true;
+        } else if (error) {
+            *error = s_test.error.empty() ? "скрипт не вернул данных" : s_test.error;
+        }
+    } else {
+        if (error) *error = "run_once не завершился за 3 с";
+    }
+    vEventGroupDelete(ev);
+    return ok;
 }
 
 /* Секунды с последнего mqtt_publish() из Lua-скрипта.

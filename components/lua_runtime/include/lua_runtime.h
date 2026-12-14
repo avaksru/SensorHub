@@ -56,6 +56,12 @@ void lua_runtime_collect_exec_stats(std::map<std::string, ScriptExecStat> &out);
 /* Разовый запуск скрипта по имени файла (блокирует вызывающую задачу до 3 с) */
 void lua_runtime_test_script(const std::string &file, LuaTestResult &out);
 
+/* Принудительно выполнить on_update() зарегистрированного скрипта по id
+   и вернуть его результат. Блокирует вызывающую задачу до 3 с.
+   Возвращает true, если скрипт выполнился и вернул данные. */
+bool lua_runtime_run_once(const std::string &id, SensorDataMap &out,
+                          SensorTextDataMap &text_out, std::string *error = nullptr);
+
 /* Последние строки журнала log()/print() из скриптов */
 std::vector<std::string> lua_runtime_recent_logs(size_t count);
 

@@ -26,6 +26,7 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "lua_runtime.h"
 #include "cJSON.h"
 
 #include <cstdio>
@@ -420,27 +421,88 @@ void SensorManager::notifyChanged(const std::string &id) const {
     on_poll_(polled);
 }
 
-bool SensorManager::reinitOne(const std::string &id) {
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
-    for (auto &s : sensors_) {
-        if (s->id() != id) continue;
-        /* Находим оригинальную конфигурацию для этого id */
-        const SensorConfig *scfg = nullptr;
-        for (const auto &sc : cfg_.sensors) {
-            if (sc.id == id) { scfg = &sc; break; }
-        }
-        if (!scfg) return false;
+bool SensorManager::reinitAndPollOne(const std::string &id, const SensorConfig &new_cfg) {
+    GenericSensor *sensor = nullptr;
+    bool is_lua = (new_cfg.driver == "lua");
 
-        if (!s->init(*scfg)) {
-            ESP_LOGW(TAG, "reinitOne: failed to init sensor %s", id.c_str());
+    {
+        std::lock_guard<std::recursive_mutex> lock(mtx_);
+        /* Обновляем конфигурацию для этого id в cfg_, чтобы последующие
+           опросы и notifyChanged() использовали новые параметры. */
+        bool found_cfg = false;
+        for (auto &sc : cfg_.sensors) {
+            if (sc.id == id) { sc = new_cfg; found_cfg = true; break; }
+        }
+        if (!found_cfg) {
+            ESP_LOGW(TAG, "reinitAndPollOne: config for %s not found", id.c_str());
             return false;
         }
-        ESP_LOGI(TAG, "reinitOne: sensor %s reinitialized", id.c_str());
-        /* Сбрасываем расписание, чтобы датик опросился как можно скорее */
-        last_poll_ms_.erase(id);
-        return true;
+
+        for (auto &s : sensors_) {
+            if (s->id() != id) continue;
+            sensor = s.get();
+            break;
+        }
     }
-    return false;
+
+    if (!sensor) {
+        ESP_LOGW(TAG, "reinitAndPollOne: sensor %s not found", id.c_str());
+        return false;
+    }
+
+    /* Переинициализация под mtx_: адаптер пересоздаёт свои ресурсы
+       (I2C-дескриптор, ADC, Lua-регистрацию и т.п.). */
+    {
+        std::lock_guard<std::recursive_mutex> lock(mtx_);
+        if (!sensor->init(new_cfg)) {
+            ESP_LOGW(TAG, "reinitAndPollOne: failed to init sensor %s", id.c_str());
+            return false;
+        }
+        ESP_LOGI(TAG, "reinitAndPollOne: sensor %s reinitialized", id.c_str());
+    }
+
+    SensorDataMap data;
+    SensorTextDataMap text_data;
+    bool has_data = false;
+    bool has_text = false;
+
+    if (is_lua) {
+        /* Lua: отпускаем mtx_, чтобы Lua-задача могла читать sensors
+           через ISensorDataSource, и принудительно выполняем on_update(). */
+        std::string lua_err;
+        has_data = lua_runtime_run_once(id, data, text_data, &lua_err);
+        if (!has_data) {
+            ESP_LOGW(TAG, "reinitAndPollOne: Lua sensor %s run_once failed: %s",
+                     id.c_str(), lua_err.c_str());
+            return false;
+        }
+        has_text = !text_data.empty();
+    } else {
+        std::lock_guard<std::recursive_mutex> lock(mtx_);
+        has_data = sensor->readData(data);
+        has_text = sensor->readTextData(text_data);
+        if (!has_data && !has_text) {
+            ESP_LOGW(TAG, "reinitAndPollOne: sensor %s readData failed", id.c_str());
+            return false;
+        }
+    }
+
+    {
+        std::lock_guard<std::recursive_mutex> lock(mtx_);
+        if (has_data) latest_[id] = data;
+        if (has_text && !text_data.empty()) latest_text_[id] = text_data;
+        else latest_text_.erase(id);
+        last_poll_ms_[id] = esp_timer_get_time() / 1000;
+    }
+
+    if (s_automation) {
+        for (const auto &kv : data) {
+            s_automation->onSensorUpdate(id, kv.first, AutomationValue((double)kv.second));
+        }
+    }
+
+    notifyChanged(id);
+    return true;
 }
 
 std::map<std::string, SensorDataMap> SensorManager::latestReadings() const {
