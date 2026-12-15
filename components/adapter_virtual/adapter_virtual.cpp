@@ -73,11 +73,23 @@ bool VirtualSwitchAdapter::readData(SensorDataMap &outData) {
 }
 
 bool VirtualSwitchAdapter::setControl(int value) {
-    state_ = value ? 1 : 0;
-    /* Состояние в NVS только при persist=true (переключатель «Сохранять состояние») */
-    esp_err_t e = virtual_state_set(cfg_.id, state_ ? "1" : "0", cfg_.persist);
-    if (e != ESP_OK)
-        ESP_LOGW(TAG, "%s: не удалось сохранить состояние (%s)", cfg_.id.c_str(), esp_err_to_name(e));
+    return applyControl(value, false);
+}
+
+bool VirtualSwitchAdapter::setControlTransient(int value) {
+    return applyControl(value, true);
+}
+
+bool VirtualSwitchAdapter::applyControl(int value, bool transient) {
+    const int next_state = value ? 1 : 0;
+    if (cfg_.persist || !transient) {
+        const std::string persisted_value = transient ? "0" : (next_state ? "1" : "0");
+        esp_err_t e = virtual_state_set(cfg_.id, persisted_value, cfg_.persist);
+        if (e != ESP_OK)
+            ESP_LOGW(TAG, "%s: не удалось сохранить состояние (%s)", cfg_.id.c_str(), esp_err_to_name(e));
+    }
+    if (state_ == next_state) return true;
+    state_ = next_state;
     ESP_LOGI(TAG, "%s: переключено в %d", cfg_.id.c_str(), state_);
     return true;
 }

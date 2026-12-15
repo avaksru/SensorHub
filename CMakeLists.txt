@@ -29,6 +29,7 @@ list(APPEND EXTRA_COMPONENT_DIRS
     "$ENV{IOT_SOLUTION_PATH}/components/sensors/humiture/aht20"
     "$ENV{IOT_SOLUTION_PATH}/components/sensors/humiture/sht3x"
     "$ENV{IOT_SOLUTION_PATH}/components/sensors/ntc_driver"
+    "${CMAKE_SOURCE_DIR}/components/virtual_thermostat_pid"
 )
 if(EXISTS "${CMAKE_SOURCE_DIR}/third_party/esp-idf-lib/components")
     list(APPEND EXTRA_COMPONENT_DIRS "${CMAKE_SOURCE_DIR}/third_party/esp-idf-lib/components")

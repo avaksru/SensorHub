@@ -36,6 +36,7 @@ public:
     bool readData(SensorDataMap &outData) override;
     bool isControllable() const override { return true; }
     bool setControl(int value) override;
+    bool setControlTransient(int value) override;
     std::string id() const override { return cfg_.id; }
     uint32_t intervalMs() const override { return cfg_.poll_interval_ms; }
     bool isOnline() const override { return online_; }
@@ -45,6 +46,7 @@ private:
     int state_ = 0;        /* логическое состояние: 0 = выкл, 1 = вкл */
     bool online_ = false;
     bool initialized_ = false;
+    bool applyControl(int value, bool transient);
 };
 
 #endif

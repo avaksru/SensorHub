@@ -57,7 +57,7 @@ struct AutomationCondition {
 };
 
 struct AutomationAction {
-    enum Type { Property, Mqtt, State, Delay, Lua, Thermostat } type;
+    enum Type { Property, Mqtt, State, Delay, Lua, Thermostat, PID } type;
     std::string endpoint, property, topic, message, stateName, script;
     AutomationStatement statement;
     bool retain = false;
@@ -74,6 +74,22 @@ struct AutomationAction {
     double thermostat_curve = 0;
     bool thermostat_factor_set = false;
     double thermostat_factor = 0;
+
+    /* Поля только для действия pid */
+    bool pid_running_set = false;
+    bool pid_running = false;
+    bool pid_setpoint_set = false;
+    double pid_setpoint = 0;
+    bool pid_kp_set = false;
+    double pid_kp = 0;
+    bool pid_ki_set = false;
+    double pid_ki = 0;
+    bool pid_kd_set = false;
+    double pid_kd = 0;
+    bool pid_tuner_set = false;
+    bool pid_tuner = false;
+    bool pid_tuner_type_set = false;
+    int pid_tuner_type = 0;
 };
 
 struct Automation {
@@ -98,7 +114,14 @@ public:
                                             bool target_set, float target,
                                             bool hysteresis_set, float hysteresis,
                                             bool curve_set, float curve,
-                                            bool factor_set, float factor)>;
+                                            bool factor_set, float factor,
+                                            bool pid_running_set, bool pid_running,
+                                            bool pid_setpoint_set, float pid_setpoint,
+                                            bool pid_kp_set, float pid_kp,
+                                            bool pid_ki_set, float pid_ki,
+                                            bool pid_kd_set, float pid_kd,
+                                            bool pid_tuner_set, bool pid_tuner,
+                                            bool pid_tuner_type_set, int pid_tuner_type)>;
 
     LocalAutomation();
     ~LocalAutomation();

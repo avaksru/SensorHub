@@ -641,6 +641,7 @@ std::shared_ptr<AutomationAction> LocalAutomation::parseAction(cJSON *json) cons
     else if (type == "delay") a->type = AutomationAction::Delay;
     else if (type == "lua") a->type = AutomationAction::Lua;
     else if (type == "thermostat") a->type = AutomationAction::Thermostat;
+    else if (type == "pid") a->type = AutomationAction::PID;
     else return nullptr;
 
     a->endpoint = jstr(json, "endpoint");
@@ -721,6 +722,41 @@ std::shared_ptr<AutomationAction> LocalAutomation::parseAction(cJSON *json) cons
         if (a->endpoint.empty() ||
             (!a->thermostat_running_set && !a->thermostat_target_set && !a->thermostat_hysteresis_set &&
              !a->thermostat_curve_set && !a->thermostat_factor_set))
+            return nullptr;
+    }
+
+    if (a->type == AutomationAction::PID) {
+        cJSON *tr = cJSON_GetObjectItem(json, "running");
+        if (cJSON_IsBool(tr) || cJSON_IsNumber(tr)) {
+            a->pid_running_set = true;
+            a->pid_running = cJSON_IsTrue(tr) || (cJSON_IsNumber(tr) && tr->valuedouble != 0);
+        }
+        cJSON *tp;
+        if ((tp = cJSON_GetObjectItem(json, "setpoint")) && cJSON_IsNumber(tp)) {
+            a->pid_setpoint_set = true; a->pid_setpoint = tp->valuedouble;
+        }
+        if ((tp = cJSON_GetObjectItem(json, "kp")) && cJSON_IsNumber(tp)) {
+            a->pid_kp_set = true; a->pid_kp = tp->valuedouble;
+        }
+        if ((tp = cJSON_GetObjectItem(json, "ki")) && cJSON_IsNumber(tp)) {
+            a->pid_ki_set = true; a->pid_ki = tp->valuedouble;
+        }
+        if ((tp = cJSON_GetObjectItem(json, "kd")) && cJSON_IsNumber(tp)) {
+            a->pid_kd_set = true; a->pid_kd = tp->valuedouble;
+        }
+        if ((tp = cJSON_GetObjectItem(json, "tuner")) && (cJSON_IsBool(tp) || cJSON_IsNumber(tp))) {
+            a->pid_tuner_set = true;
+            a->pid_tuner = cJSON_IsTrue(tp) || (cJSON_IsNumber(tp) && tp->valuedouble != 0);
+        }
+        if ((tp = cJSON_GetObjectItem(json, "tuner_type"))) {
+            if (cJSON_IsNumber(tp)) { a->pid_tuner_type_set = true; a->pid_tuner_type = (int)tp->valuedouble; }
+            else if (cJSON_IsString(tp) && tp->valuestring[0]) {
+                a->pid_tuner_type_set = true; a->pid_tuner_type = atoi(tp->valuestring);
+            }
+        }
+        if (a->endpoint.empty() ||
+            (!a->pid_running_set && !a->pid_setpoint_set && !a->pid_kp_set &&
+             !a->pid_ki_set && !a->pid_kd_set && !a->pid_tuner_set && !a->pid_tuner_type_set))
             return nullptr;
     }
     return a;
@@ -823,7 +859,8 @@ cJSON *LocalAutomation::serializeAction(const AutomationAction &a) const {
         a.type == AutomationAction::Mqtt ? "mqtt" :
         a.type == AutomationAction::State ? "state" :
         a.type == AutomationAction::Delay ? "delay" :
-        a.type == AutomationAction::Thermostat ? "thermostat" : "lua";
+        a.type == AutomationAction::Thermostat ? "thermostat" :
+        a.type == AutomationAction::PID ? "pid" : "lua";
     cJSON_AddStringToObject(o, "type", type);
     cJSON_AddStringToObject(o, "uuid", uuid_new().c_str());
     cJSON_AddBoolToObject(o, "active", a.active);
@@ -848,6 +885,15 @@ cJSON *LocalAutomation::serializeAction(const AutomationAction &a) const {
         if (a.thermostat_hysteresis_set) cJSON_AddNumberToObject(o, "hysteresis", a.thermostat_hysteresis);
         if (a.thermostat_curve_set) cJSON_AddNumberToObject(o, "curve", a.thermostat_curve);
         if (a.thermostat_factor_set) cJSON_AddNumberToObject(o, "factor", a.thermostat_factor);
+    }
+    if (a.type == AutomationAction::PID) {
+        if (a.pid_running_set) cJSON_AddBoolToObject(o, "running", a.pid_running);
+        if (a.pid_setpoint_set) cJSON_AddNumberToObject(o, "setpoint", a.pid_setpoint);
+        if (a.pid_kp_set) cJSON_AddNumberToObject(o, "kp", a.pid_kp);
+        if (a.pid_ki_set) cJSON_AddNumberToObject(o, "ki", a.pid_ki);
+        if (a.pid_kd_set) cJSON_AddNumberToObject(o, "kd", a.pid_kd);
+        if (a.pid_tuner_set) cJSON_AddBoolToObject(o, "tuner", a.pid_tuner);
+        if (a.pid_tuner_type_set) cJSON_AddNumberToObject(o, "tuner_type", a.pid_tuner_type);
     }
     return o;
 }
@@ -1344,7 +1390,14 @@ void LocalAutomation::runActions(const std::vector<std::shared_ptr<AutomationAct
                         !thermostat_(sid, false, false, target_set, value,
                                      hysteresis_set, value,
                                      curve_set, value,
-                                     factor_set, value)) {
+                                     factor_set, value,
+                                     false, false,
+                                     false, 0.0f,
+                                     false, 0.0f,
+                                     false, 0.0f,
+                                     false, 0.0f,
+                                     false, false,
+                                     false, 0)) {
                         ESP_LOGW(TAG, "thermostat action: failed to set %s for %s",
                                  prop.c_str(), sid.c_str());
                         break;
@@ -1414,7 +1467,32 @@ void LocalAutomation::runActions(const std::vector<std::shared_ptr<AutomationAct
                                 a->thermostat_target_set, (float)a->thermostat_target,
                                 a->thermostat_hysteresis_set, (float)a->thermostat_hysteresis,
                                 a->thermostat_curve_set, (float)a->thermostat_curve,
-                                a->thermostat_factor_set, (float)a->thermostat_factor);
+                                a->thermostat_factor_set, (float)a->thermostat_factor,
+                                false, false,
+                                false, 0.0f,
+                                false, 0.0f,
+                                false, 0.0f,
+                                false, 0.0f,
+                                false, false,
+                                false, 0);
+                break;
+            }
+            case AutomationAction::PID: {
+                std::string endpoint = parsePattern(a->endpoint, meta).asString();
+                if (thermostat_)
+                    thermostat_(endpoint,
+                                false, false,
+                                false, 0.0f,
+                                false, 0.0f,
+                                false, 0.0f,
+                                false, 0.0f,
+                                a->pid_running_set, a->pid_running,
+                                a->pid_setpoint_set, (float)a->pid_setpoint,
+                                a->pid_kp_set, (float)a->pid_kp,
+                                a->pid_ki_set, (float)a->pid_ki,
+                                a->pid_kd_set, (float)a->pid_kd,
+                                a->pid_tuner_set, a->pid_tuner,
+                                a->pid_tuner_type_set, a->pid_tuner_type);
                 break;
             }
         }

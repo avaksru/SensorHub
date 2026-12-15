@@ -68,6 +68,28 @@ struct SensorConfig {
     float hysteresis = 1.0f;
     std::string sensor_id;
     std::string sensor_attr;
+
+    /* Параметры виртуального PID-термостата (driver="virtual", type="THERMOSTAT_PID").
+        setpoint — заданная температура,
+        kp/Ki/Kd — коэффициенты PID регулирования,
+        dt_ms — период дискретизации в мс,
+        out_min/out_max — лимиты выходной мощности (0..100 по умолчанию),
+        direction — направление: 0=NORMAL, 1=REVERSE,
+        mode — режим: 0=ON_ERROR, 1=ON_RATE,
+        tuner_enabled — включить автокалибровку,
+        tuner_type — тип тюнера: 0=PIDtuner (реле), 1=PIDtuner2 (Cohen-Coon). */ 
+    float pid_setpoint = 22.0f;
+    float pid_kp = 10.0f;
+    float pid_ki = 0.02f;
+    float pid_kd = 8.0f;
+    uint32_t pid_dt_ms = 1000;
+    int16_t pid_out_min = 0;
+    int16_t pid_out_max = 100;
+    bool pid_direction = false;
+    bool pid_mode = false;
+    bool pid_tuner_enabled = false;
+    int pid_tuner_type = 0;
+
     std::string actuator_id;
 
     /* Параметры погодозависимого виртуального термостата

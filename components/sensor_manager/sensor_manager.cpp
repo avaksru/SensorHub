@@ -3,6 +3,7 @@
 #include "mqtt_manager.h"
 #include "weather_thermostat.h"
 #include "thermostat_hysteresis.h"
+#include "virtual_thermostat_pid.h"
 #include "adapter_esp_iot_bme280.h"
 #include "adapter_esp_iot_aht20.h"
 #include "adapter_esp_iot_sht3x.h"
@@ -49,14 +50,6 @@ void sensor_manager_set_automation(LocalAutomation *automation) {
 
 #define POLL_TICK_MS 500
 
-static std::string sensor_manager_hostname() {
-    WifiConfig cfg;
-    config_store_load_wifi(cfg);
-    if (!cfg.hostname.empty() && cfg.hostname != "SensorHUB") return cfg.hostname;
-    std::string mac = mqtt_manager_effective_client_id();
-    return "SensorHUB_" + mac.substr(std::max(0, (int)mac.size() - 6));
-}
-
 static std::unique_ptr<GenericSensor> createSensor(const SensorConfig &cfg) {
     if (cfg.driver == "esp_iot") {
         if (cfg.type == "BME280") return std::make_unique<EspIotBme280Adapter>();
@@ -85,6 +78,17 @@ static std::unique_ptr<GenericSensor> createSensor(const SensorConfig &cfg) {
         /* Виртуальные элементы без GPIO: INPUT — поле ввода (переменная
            для Lua-скриптов), SWITCH — программный переключатель,
            THERMOSTAT_H — термостат с гистерезисом. */
+
+    if (cfg.driver == "virtual") {
+        /* Виртуальные элементы без GPIO: INPUT — поле ввода (переменная
+           для Lua-скриптов), SWITCH — программный переключатель,
+           THERMOSTAT_H — термостат с гистерезисом. */ 
+        if (cfg.type == "INPUT")  return std::make_unique<VirtualInputAdapter>();
+        if (cfg.type == "SWITCH") return std::make_unique<VirtualSwitchAdapter>();
+        if (cfg.type == "THERMOSTAT_H") return std::make_unique<VirtualThermostatAdapter>();
+        if (cfg.type == "THERMOSTAT_PID") return std::make_unique<VirtualThermostatPidAdapter>();
+    }
+
         if (cfg.type == "INPUT")  return std::make_unique<VirtualInputAdapter>();
         if (cfg.type == "SWITCH") return std::make_unique<VirtualSwitchAdapter>();
         if (cfg.type == "THERMOSTAT_H") return std::make_unique<VirtualThermostatAdapter>();
@@ -98,12 +102,32 @@ bool SensorManager::init(const SensorSystemConfig &cfg) {
     return reload(cfg);
 }
 
+SensorManager::~SensorManager() {
+    std::lock_guard<std::mutex> reload_lock(reload_mutex_);
+    std::vector<std::unique_ptr<GenericSensor>> old_sensors;
+    {
+        std::lock_guard<std::recursive_mutex> lock(mtx_);
+        for (auto &sensor : sensors_) sensor->shutdown();
+        old_sensors.swap(sensors_);
+    }
+    old_sensors.clear();
+}
+
 bool SensorManager::reload(const SensorSystemConfig &cfg) {
+    std::lock_guard<std::mutex> reload_lock(reload_mutex_);
+    std::vector<std::unique_ptr<GenericSensor>> old_sensors;
+    {
+        std::lock_guard<std::recursive_mutex> lock(mtx_);
+        for (auto &sensor : sensors_) sensor->shutdown();
+        old_sensors.swap(sensors_);
+        latest_.clear();
+        latest_text_.clear();
+        last_poll_ms_.clear();          /* новый список датчиков — расписание заново */
+    }
+
+    old_sensors.clear();
+
     std::lock_guard<std::recursive_mutex> lock(mtx_);
-    sensors_.clear();
-    latest_.clear();
-    latest_text_.clear();
-    last_poll_ms_.clear();          /* новый список датчиков — расписание заново */
     cfg_ = cfg;
     bus_i2c_reset();
     adc_shared_reset();
@@ -149,6 +173,58 @@ bool SensorManager::reload(const SensorSystemConfig &cfg) {
             return setControl(actuator_id, value);
         }
     );
+
+    /* Callbacks для THERMOSTAT_PID: та же структура чтения/управления,
+       SensorManager уже хранит latest_ кэш температур для всех сенсоров. */ 
+    virtual_pid_set_callbacks(
+        [this](const std::string &sensor_id, const std::string &sensor_attr, float &out) -> bool {
+            auto it = latest_.find(sensor_id);
+            if (it == latest_.end()) return false;
+            if (!sensor_attr.empty()) {
+                auto ait = it->second.find(sensor_attr);
+                if (ait != it->second.end()) {
+                    out = ait->second;
+                    return std::isfinite(out);
+                }
+                return false;
+            }
+            static const char *attrs[] = {"temperature", "temp", "t", "value"};
+            for (const char *attr : attrs) {
+                auto ait = it->second.find(attr);
+                if (ait != it->second.end()) {
+                    out = ait->second;
+                    return std::isfinite(out);
+                }
+            }
+            return false;
+        },
+        [this](const std::string &actuator_id, int value) -> bool {
+            return setControl(actuator_id, value);
+        },
+        [this](const std::string &actuator_id, int value) -> bool {
+            return setControlTransient(actuator_id, value);
+        },
+        [this](const std::string &actuator_id, const std::function<bool()> &should_turn_off) -> bool {
+            std::lock_guard<std::recursive_mutex> callback_lock(mtx_);
+            for (auto &sensor : sensors_) {
+                if (sensor->id() != actuator_id || !sensor->isControllable()) continue;
+                if (!should_turn_off()) return true;
+                if (!sensor->setControlTransient(0)) return false;
+                latest_[actuator_id]["state"] = 0.0f;
+                notifyChanged(actuator_id);
+                return true;
+            }
+            return false;
+        }
+    );
+    for (const auto &sensor_cfg : cfg.sensors) {
+        if (sensor_cfg.driver == "virtual" && sensor_cfg.type == "THERMOSTAT_PID" &&
+            !sensor_cfg.actuator_id.empty() &&
+            !setControlTransient(sensor_cfg.actuator_id, 0)) {
+            ESP_LOGW(TAG, "не удалось безопасно выключить PID-актуатор %s",
+                     sensor_cfg.actuator_id.c_str());
+        }
+    }
     VirtualWeatherThermostatAdapter::setReadCallback(
         [this](const std::string &sensor_id, const std::string &sensor_attr, float &out) -> bool {
             auto it = latest_.find(sensor_id);
@@ -263,6 +339,18 @@ bool SensorManager::setControl(const std::string &id, int value) {
     return false;
 }
 
+bool SensorManager::setControlTransient(const std::string &id, int value) {
+    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    for (auto &sensor : sensors_) {
+        if (sensor->id() != id || !sensor->isControllable()) continue;
+        if (!sensor->setControlTransient(value)) return false;
+        latest_[id]["state"] = (float)(value ? 1 : 0);
+        notifyChanged(id);
+        return true;
+    }
+    return false;
+}
+
 bool SensorManager::setVirtualInput(const std::string &id, const std::string &value) {
     std::lock_guard<std::recursive_mutex> lock(mtx_);
     const SensorConfig *cfg = nullptr;
@@ -346,6 +434,124 @@ bool SensorManager::setThermostatRuntime(const std::string &id,
     return true;
 }
 
+bool SensorManager::setPidThermostatRuntime(const std::string &id,
+                                            bool running_set, bool running,
+                                            bool setpoint_set, float setpoint,
+                                            bool kp_set, float kp,
+                                            bool ki_set, float ki,
+                                            bool kd_set, float kd,
+                                            bool tuner_set, bool tuner_enabled, bool tuner_type_set, int tuner_type,
+                                            bool out_min_set, int16_t out_min,
+                                            bool out_max_set, int16_t out_max,
+                                            bool direction_set, bool direction,
+                                            bool mode_set, bool mode) {
+    std::lock_guard<std::recursive_mutex> lock(mtx_);
+
+    SensorConfig *cfg = nullptr;
+    for (auto &sc : cfg_.sensors) {
+        if (sc.driver == "virtual" && sc.type == "THERMOSTAT_PID" && sc.id == id) { cfg = &sc; break; }
+    }
+    if (!cfg) return false;
+
+    bool cur_running = true;
+    float cur_setpoint = cfg->pid_setpoint;
+    float cur_kp = cfg->pid_kp;
+    float cur_ki = cfg->pid_ki;
+    float cur_kd = cfg->pid_kd;
+    uint32_t cur_dt = cfg->pid_dt_ms;
+    int16_t cur_out_min = cfg->pid_out_min;
+    int16_t cur_out_max = cfg->pid_out_max;
+    bool cur_direction = cfg->pid_direction;
+    bool cur_mode = cfg->pid_mode;
+    bool cur_tuner = cfg->pid_tuner_enabled;
+    int cur_tuner_type = cfg->pid_tuner_type;
+
+    std::string raw;
+    if (virtual_state_get(id, raw) && !raw.empty()) {
+        cJSON *st = cJSON_Parse(raw.c_str());
+        if (st) {
+            cJSON *v;
+            if ((v = cJSON_GetObjectItem(st, "running")) && cJSON_IsBool(v)) cur_running = cJSON_IsTrue(v);
+            if ((v = cJSON_GetObjectItem(st, "setpoint")) && cJSON_IsNumber(v)) cur_setpoint = (float)v->valuedouble;
+            if ((v = cJSON_GetObjectItem(st, "kp")) && cJSON_IsNumber(v)) cur_kp = (float)v->valuedouble;
+            if ((v = cJSON_GetObjectItem(st, "ki")) && cJSON_IsNumber(v)) cur_ki = (float)v->valuedouble;
+            if ((v = cJSON_GetObjectItem(st, "kd")) && cJSON_IsNumber(v)) cur_kd = (float)v->valuedouble;
+            if ((v = cJSON_GetObjectItem(st, "dt")) && cJSON_IsNumber(v)) cur_dt = (uint32_t)v->valuedouble;
+            if ((v = cJSON_GetObjectItem(st, "out_min")) && cJSON_IsNumber(v)) cur_out_min = (int16_t)v->valuedouble;
+            if ((v = cJSON_GetObjectItem(st, "out_max")) && cJSON_IsNumber(v)) cur_out_max = (int16_t)v->valuedouble;
+            if ((v = cJSON_GetObjectItem(st, "direction")) && cJSON_IsBool(v)) cur_direction = cJSON_IsTrue(v);
+            if ((v = cJSON_GetObjectItem(st, "mode")) && cJSON_IsBool(v)) cur_mode = cJSON_IsTrue(v);
+            if ((v = cJSON_GetObjectItem(st, "tuner")) && cJSON_IsBool(v)) cur_tuner = cJSON_IsTrue(v);
+            if ((v = cJSON_GetObjectItem(st, "tuner_type")) && cJSON_IsNumber(v)) cur_tuner_type = (int)v->valuedouble;
+            cJSON_Delete(st);
+        }
+    }
+
+    if (running_set) cur_running = running;
+    if (setpoint_set) cur_setpoint = std::round(setpoint * 100.0f) / 100.0f;
+    if (kp_set) cur_kp = kp;
+    if (ki_set) cur_ki = ki;
+    if (kd_set) cur_kd = kd;
+    if (tuner_set) cur_tuner = tuner_enabled;
+    if (tuner_type_set) cur_tuner_type = tuner_type;
+    if (out_min_set) cur_out_min = out_min;
+    if (out_max_set) cur_out_max = out_max;
+    if (direction_set) cur_direction = direction;
+    if (mode_set) cur_mode = mode;
+
+    /* Сохраняем в конфиг (для persist) */
+    cfg->pid_setpoint = cur_setpoint;
+    cfg->pid_kp = cur_kp;
+    cfg->pid_ki = cur_ki;
+    cfg->pid_kd = cur_kd;
+    cfg->pid_dt_ms = cur_dt;
+    cfg->pid_out_min = cur_out_min;
+    cfg->pid_out_max = cur_out_max;
+    cfg->pid_direction = cur_direction;
+    cfg->pid_mode = cur_mode;
+    cfg->pid_tuner_enabled = cur_tuner;
+    cfg->pid_tuner_type = cur_tuner_type;
+
+    /* Собираем JSON-состояние */
+    cJSON *st = cJSON_CreateObject();
+    if (!st) return false;
+    cJSON_AddBoolToObject(st, "running", cur_running);
+    cJSON_AddNumberToObject(st, "setpoint", cur_setpoint);
+    cJSON_AddNumberToObject(st, "kp", cur_kp);
+    cJSON_AddNumberToObject(st, "ki", cur_ki);
+    cJSON_AddNumberToObject(st, "kd", cur_kd);
+    cJSON_AddNumberToObject(st, "dt", (double)cur_dt);
+    cJSON_AddNumberToObject(st, "out_min", (double)cur_out_min);
+    cJSON_AddNumberToObject(st, "out_max", (double)cur_out_max);
+    cJSON_AddBoolToObject(st, "direction", cur_direction);
+    cJSON_AddBoolToObject(st, "mode", cur_mode);
+    cJSON_AddBoolToObject(st, "tuner", cur_tuner);
+    cJSON_AddNumberToObject(st, "tuner_type", (double)cur_tuner_type);
+    char *str = cJSON_PrintUnformatted(st);
+    cJSON_Delete(st);
+    if (!str) return false;
+    std::string json(str);
+    cJSON_free(str);
+
+    esp_err_t e = virtual_state_set(id, json, cfg->persist);
+    if (e != ESP_OK) {
+        ESP_LOGW(TAG, "pid thermostat '%s': не удалось сохранить состояние (%s)", id.c_str(), esp_err_to_name(e));
+        return false;
+    }
+
+    /* Обновляем кэш telemetry */
+    latest_[id]["running"] = cur_running ? 1.0f : 0.0f;
+    latest_[id]["setpoint"] = std::round(cur_setpoint * 100.0f) / 100.0f;
+    latest_[id]["kp"] = cur_kp;
+    latest_[id]["ki"] = cur_ki;
+    latest_[id]["kd"] = cur_kd;
+    latest_[id]["tuner"] = cur_tuner ? 1.0f : 0.0f;
+    latest_[id]["tuner_state"] = (float)cfg->pid_tuner_type;
+    notifyChanged(id);
+
+    return true;
+}
+
 bool SensorManager::setWeatherThermostatRuntime(const std::string &id,
                                               bool running_set, bool running,
                                               bool curve_set, float curve,
@@ -422,6 +628,7 @@ void SensorManager::notifyChanged(const std::string &id) const {
 }
 
 bool SensorManager::reinitAndPollOne(const std::string &id, const SensorConfig &new_cfg) {
+    std::lock_guard<std::mutex> reload_lock(reload_mutex_);
     GenericSensor *sensor = nullptr;
     bool is_lua = (new_cfg.driver == "lua");
 
@@ -441,6 +648,7 @@ bool SensorManager::reinitAndPollOne(const std::string &id, const SensorConfig &
         for (auto &s : sensors_) {
             if (s->id() != id) continue;
             sensor = s.get();
+            sensor->shutdown();
             break;
         }
     }
@@ -449,6 +657,8 @@ bool SensorManager::reinitAndPollOne(const std::string &id, const SensorConfig &
         ESP_LOGW(TAG, "reinitAndPollOne: sensor %s not found", id.c_str());
         return false;
     }
+
+    sensor->waitForShutdown();
 
     /* Переинициализация под mtx_: адаптер пересоздаёт свои ресурсы
        (I2C-дескриптор, ADC, Lua-регистрацию и т.п.). */

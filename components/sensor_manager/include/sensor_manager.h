@@ -23,6 +23,7 @@ public:
     bool discoverySnapshot(DiscoverySnapshot &out) const noexcept;
     bool init(const SensorSystemConfig &cfg);
     bool reload(const SensorSystemConfig &cfg);
+    ~SensorManager();
 
     /* Принудительный опрос всех датчиков немедленно (интервалы игнорируются).
        Свежие показания попадают в кэш latestReadings() и возвращаются в out. */
@@ -50,6 +51,21 @@ public:
                                      bool running_set, bool running,
                                      bool curve_set, float curve,
                                      bool factor_set, float factor);
+
+    /* Изменить runtime-параметры виртуального PID-термостата: загружает текущее
+       состояние, применяет только переданные поля (set-флаги), сохраняет JSON
+       в virtual_state и обновляет кэш телеметрии. */ 
+    bool setPidThermostatRuntime(const std::string &id,
+                                 bool running_set, bool running,
+                                 bool setpoint_set, float setpoint,
+                                 bool kp_set, float kp,
+                                 bool ki_set, float ki,
+                                 bool kd_set, float kd,
+                                 bool tuner_set, bool tuner_enabled, bool tuner_type_set, int tuner_type,
+                                 bool out_min_set = false, int16_t out_min = 0,
+                                 bool out_max_set = false, int16_t out_max = 100,
+                                 bool direction_set = false, bool direction = false,
+                                 bool mode_set = false, bool mode = false);
 
     /* Записать значение виртуального поля ввода и сразу обновить числовой кэш,
        если значение является числом. */
@@ -80,6 +96,7 @@ public:
 private:
     /* Общий код опроса; only_due=false — опросить всех принудительно */
     bool poll(std::map<std::string, SensorDataMap> &out, bool only_due) const;
+    bool setControlTransient(const std::string &id, int value);
 
     /* Немедленно вызвать on_poll_ с одним id, чтобы опубликовать изменение
        состояния управляемого/виртуального элемента без ожидания poll_interval. */
@@ -87,6 +104,7 @@ private:
 
     SensorSystemConfig cfg_;
     std::vector<std::unique_ptr<GenericSensor>> sensors_;
+    std::mutex reload_mutex_;
     mutable std::recursive_mutex mtx_;
     mutable std::map<std::string, SensorDataMap> latest_;
     mutable std::map<std::string, SensorTextDataMap> latest_text_;

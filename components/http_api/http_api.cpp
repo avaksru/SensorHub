@@ -219,6 +219,9 @@ static esp_err_t control_post_handler(httpd_req_t *req);
 static esp_err_t virtual_list_handler(httpd_req_t *req);
 static esp_err_t virtual_post_handler(httpd_req_t *req);
 static esp_err_t thermostat_post_handler(httpd_req_t *req);
+
+static esp_err_t pid_post_handler(httpd_req_t *req);
+
 static esp_err_t ota_status_handler(httpd_req_t *req);
 static esp_err_t ota_upgrade_handler(httpd_req_t *req);
 static esp_err_t ota_upload_handler(httpd_req_t *req);
@@ -713,6 +716,86 @@ static esp_err_t thermostat_post_handler(httpd_req_t *req) {
     /* SensorManager::setThermostatRuntime()/setWeatherThermostatRuntime() уже
        вызывают notifyChanged(), который публикует телеметрию в {prefix}/fd/custom/{deviceID}. */
 
+    httpd_resp_set_type(req, "application/json");
+    return httpd_resp_sendstr(req, "{\"status\":\"ok\"}");
+}
+
+/* POST /api/pid {"id":"…","running":true,"setpoint":22,"kp":2,"ki":0.02,"kd":8}
+   — изменить runtime-параметры виртуального PID-термостата (THERMOSTAT_PID).
+   Поля optional; отсутствующие оставляют прежнее значение. */ 
+static esp_err_t pid_post_handler(httpd_req_t *req) {
+    if (!s_manager) return httpd_resp_send_500(req);
+    std::string body = read_body(req, 1024);
+    cJSON *root = cJSON_Parse(body.c_str());
+    if (!root) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "invalid json");
+        return ESP_FAIL;
+    }
+    cJSON *jid = cJSON_GetObjectItem(root, "id");
+    std::string id = (cJSON_IsString(jid) && jid->valuestring[0]) ? jid->valuestring : "";
+    bool found = false;
+    if (!id.empty())
+        for (const auto &c : s_manager->configs())
+            if (c.driver == "virtual" && c.type == "THERMOSTAT_PID" && c.id == id) { found = true; break; }
+    if (!found) {
+        cJSON_Delete(root);
+        httpd_resp_send_err(req, HTTPD_404_NOT_FOUND, "unknown pid thermostat");
+        return ESP_FAIL;
+    }
+
+    bool running_set = false, setpoint_set = false, kp_set = false, ki_set = false, kd_set = false;
+    bool tuner_set = false, tuner_type_set = false;
+    bool running = true;
+    float setpoint = 22.0f, kp = 10.0f, ki = 0.02f, kd = 8.0f;
+    int tuner_type = 0;
+    bool tuner_enabled = false;
+
+    cJSON *v;
+    if ((v = cJSON_GetObjectItem(root, "running")) && (cJSON_IsBool(v) || cJSON_IsNumber(v))) {
+        running_set = true; running = cJSON_IsTrue(v) || (cJSON_IsNumber(v) && v->valuedouble != 0);
+    }
+    if ((v = cJSON_GetObjectItem(root, "setpoint")) && cJSON_IsNumber(v) && std::isfinite(v->valuedouble)) {
+        setpoint_set = true; setpoint = (float)v->valuedouble;
+    }
+    if ((v = cJSON_GetObjectItem(root, "kp")) && cJSON_IsNumber(v) && std::isfinite(v->valuedouble)) {
+        kp_set = true; kp = (float)v->valuedouble;
+    }
+    if ((v = cJSON_GetObjectItem(root, "ki")) && cJSON_IsNumber(v) && std::isfinite(v->valuedouble)) {
+        ki_set = true; ki = (float)v->valuedouble;
+    }
+    if ((v = cJSON_GetObjectItem(root, "kd")) && cJSON_IsNumber(v) && std::isfinite(v->valuedouble)) {
+        kd_set = true; kd = (float)v->valuedouble;
+    }
+    if ((v = cJSON_GetObjectItem(root, "tuner")) && cJSON_IsBool(v)) {
+        tuner_set = true; tuner_enabled = cJSON_IsTrue(v);
+    }
+    if ((v = cJSON_GetObjectItem(root, "tuner_type")) && cJSON_IsNumber(v)) {
+        tuner_type_set = true;
+        tuner_type = (int)v->valuedouble;
+    }
+
+    bool ok = s_manager->setPidThermostatRuntime(id,
+                                                 running_set, running,
+                                                 setpoint_set, setpoint,
+                                                 kp_set, kp,
+                                                 ki_set, ki,
+                                                 kd_set, kd,
+                                                 tuner_set, tuner_enabled, tuner_type_set, tuner_type);
+    cJSON_Delete(root);
+    if (!ok) {
+        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "failed to set pid thermostat state");
+        return ESP_FAIL;
+    }
+    /* Runtime changes made from the PID tile also become the configured
+       defaults. Otherwise /api/config keeps returning the old setpoint and
+       a later reload can restore it over the value the user just applied. */
+    if (setpoint_set || kp_set || ki_set || kd_set) {
+        SensorSystemConfig updated = s_manager->config();
+        if (config_store_save_sensors(updated) != ESP_OK) {
+            httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "failed to save pid thermostat configuration");
+            return ESP_FAIL;
+        }
+    }
     httpd_resp_set_type(req, "application/json");
     return httpd_resp_sendstr(req, "{\"status\":\"ok\"}");
 }
@@ -2041,6 +2124,7 @@ static esp_err_t server_start_once(void) {
         {.uri = "/api/virtual",           .method = HTTP_POST,   .handler = virtual_post_handler,    .user_ctx = nullptr},
         {.uri = "/api/control",           .method = HTTP_POST,   .handler = control_post_handler,    .user_ctx = nullptr},
         {.uri = "/api/thermostat",        .method = HTTP_POST,   .handler = thermostat_post_handler, .user_ctx = nullptr},
+        {.uri = "/api/pid",               .method = HTTP_POST,   .handler = pid_post_handler,        .user_ctx = nullptr},
         {.uri = "/api/ota",               .method = HTTP_GET,    .handler = ota_status_handler,      .user_ctx = nullptr},
         {.uri = "/api/ota",               .method = HTTP_POST,   .handler = ota_upload_handler,      .user_ctx = nullptr},
         {.uri = "/api/ota/upgrade",       .method = HTTP_POST,   .handler = ota_upgrade_handler,     .user_ctx = nullptr},
@@ -2102,6 +2186,7 @@ static esp_err_t supported_handler(httpd_req_t *req) {
         {"virtual", "SWITCH"},      /* виртуальный переключатель без GPIO: тумблер в web, 0/1 в Lua */
         {"virtual", "THERMOSTAT_H"}, /* виртуальный термостат с гистерезисом: управляет выходом по температуре */
         {"virtual", "THERMOSTAT_W"}, /* виртуальный термостат погодозависимый: расчет температуры теплоносителя */
+        {"virtual", "THERMOSTAT_PID"}, /* виртуальный PID-термостат: плавное управление выходом по температуре */
     };
     for (auto &s : items) {
         cJSON *o = cJSON_CreateObject();
@@ -2193,6 +2278,17 @@ static bool sensor_values_equal(const SensorConfig &p, const SensorConfig &c)
     if (!float_eq(p.target_temp, c.target_temp) ||
         !float_eq(p.hysteresis, c.hysteresis) ||
         !float_eq(p.curve, c.curve)) return false;
+    if (!float_eq(p.pid_setpoint, c.pid_setpoint) ||
+        !float_eq(p.pid_kp, c.pid_kp) ||
+        !float_eq(p.pid_ki, c.pid_ki) ||
+        !float_eq(p.pid_kd, c.pid_kd) ||
+        p.pid_dt_ms != c.pid_dt_ms ||
+        p.pid_out_min != c.pid_out_min ||
+        p.pid_out_max != c.pid_out_max ||
+        p.pid_direction != c.pid_direction ||
+        p.pid_mode != c.pid_mode ||
+        p.pid_tuner_enabled != c.pid_tuner_enabled ||
+        p.pid_tuner_type != c.pid_tuner_type) return false;
     if (std::fabs(p.min - c.min) > 0.001 || std::fabs(p.max - c.max) > 0.001 ||
         std::fabs(p.step - c.step) > 0.001) return false;
     if (p.sensor_id != c.sensor_id || p.sensor_attr != c.sensor_attr ||
@@ -2241,6 +2337,17 @@ static void log_config_diff(const SensorConfig &p, const SensorConfig &c, const 
     if (!float_eq(p.target_temp, c.target_temp)) ESP_LOGW(TAG, "diff %s: target_temp %.4f vs %.4f", id, p.target_temp, c.target_temp);
     if (!float_eq(p.hysteresis, c.hysteresis)) ESP_LOGW(TAG, "diff %s: hysteresis %.4f vs %.4f", id, p.hysteresis, c.hysteresis);
     if (!float_eq(p.curve, c.curve)) ESP_LOGW(TAG, "diff %s: curve %.4f vs %.4f", id, p.curve, c.curve);
+    if (!float_eq(p.pid_setpoint, c.pid_setpoint)) ESP_LOGW(TAG, "diff %s: pid_setpoint %.4f vs %.4f", id, p.pid_setpoint, c.pid_setpoint);
+    if (!float_eq(p.pid_kp, c.pid_kp)) ESP_LOGW(TAG, "diff %s: pid_kp %.4f vs %.4f", id, p.pid_kp, c.pid_kp);
+    if (!float_eq(p.pid_ki, c.pid_ki)) ESP_LOGW(TAG, "diff %s: pid_ki %.4f vs %.4f", id, p.pid_ki, c.pid_ki);
+    if (!float_eq(p.pid_kd, c.pid_kd)) ESP_LOGW(TAG, "diff %s: pid_kd %.4f vs %.4f", id, p.pid_kd, c.pid_kd);
+    if (p.pid_dt_ms != c.pid_dt_ms) ESP_LOGW(TAG, "diff %s: pid_dt_ms %u vs %u", id, p.pid_dt_ms, c.pid_dt_ms);
+    if (p.pid_out_min != c.pid_out_min) ESP_LOGW(TAG, "diff %s: pid_out_min %d vs %d", id, p.pid_out_min, c.pid_out_min);
+    if (p.pid_out_max != c.pid_out_max) ESP_LOGW(TAG, "diff %s: pid_out_max %d vs %d", id, p.pid_out_max, c.pid_out_max);
+    if (p.pid_direction != c.pid_direction) ESP_LOGW(TAG, "diff %s: pid_direction %d vs %d", id, p.pid_direction, c.pid_direction);
+    if (p.pid_mode != c.pid_mode) ESP_LOGW(TAG, "diff %s: pid_mode %d vs %d", id, p.pid_mode, c.pid_mode);
+    if (p.pid_tuner_enabled != c.pid_tuner_enabled) ESP_LOGW(TAG, "diff %s: pid_tuner_enabled %d vs %d", id, p.pid_tuner_enabled, c.pid_tuner_enabled);
+    if (p.pid_tuner_type != c.pid_tuner_type) ESP_LOGW(TAG, "diff %s: pid_tuner_type %d vs %d", id, p.pid_tuner_type, c.pid_tuner_type);
     if (std::fabs(p.min - c.min) > 0.001) ESP_LOGW(TAG, "diff %s: min %.4f vs %.4f", id, p.min, c.min);
     if (std::fabs(p.max - c.max) > 0.001) ESP_LOGW(TAG, "diff %s: max %.4f vs %.4f", id, p.max, c.max);
     if (std::fabs(p.step - c.step) > 0.001) ESP_LOGW(TAG, "diff %s: step %.4f vs %.4f", id, p.step, c.step);
@@ -2370,6 +2477,25 @@ static esp_err_t config_post_handler(httpd_req_t *req) {
                 !s_manager->setWeatherThermostatRuntime(updated.id, false, false, true, updated.curve,
                                                         false, false)) {
                 httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "weather thermostat update failed");
+                return ESP_FAIL;
+            }
+        }
+        /* Config save is authoritative for PID tuning; runtime may have changed via MQTT/Lua. */
+        for (const auto &updated : cfg.sensors) {
+            if (updated.driver != "virtual" || updated.type != "THERMOSTAT_PID") continue;
+            if (!s_manager->setPidThermostatRuntime(updated.id,
+                                                    false, false,
+                                                    true, updated.pid_setpoint,
+                                                    true, updated.pid_kp,
+                                                    true, updated.pid_ki,
+                                                    true, updated.pid_kd,
+                                                    true, updated.pid_tuner_enabled,
+                                                    true, updated.pid_tuner_type,
+                                                    true, updated.pid_out_min,
+                                                    true, updated.pid_out_max,
+                                                    true, updated.pid_direction,
+                                                    true, updated.pid_mode)) {
+                httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "pid thermostat update failed");
                 return ESP_FAIL;
             }
         }

@@ -100,7 +100,8 @@ static std::string expose_name(const std::string &sensor_id, const std::string &
 }
 
 static bool is_thermostat(const SensorConfig &cfg) {
-    return cfg.driver == "virtual" && (cfg.type == "THERMOSTAT_H" || cfg.type == "THERMOSTAT_W");
+    return cfg.driver == "virtual" &&
+           (cfg.type == "THERMOSTAT_H" || cfg.type == "THERMOSTAT_W" || cfg.type == "THERMOSTAT_PID");
 }
 
 static std::vector<std::string> thermostat_attr_list(const SensorConfig &cfg) {
@@ -112,6 +113,8 @@ static std::vector<std::string> thermostat_attr_list(const SensorConfig &cfg) {
         if (!cfg.setpoint_id.empty()) attrs.push_back("target");
         return attrs;
     }
+    if (cfg.type == "THERMOSTAT_PID")
+        return {"temperature", "setpoint", "output", "kp", "ki", "kd", "state", "running", "tuner", "tuner_state"};
     return {};
 }
 
@@ -120,6 +123,9 @@ static bool thermostat_attr_controllable(const SensorConfig &cfg, const std::str
         return attr == "running" || attr == "target" || attr == "hysteresis";
     if (cfg.type == "THERMOSTAT_W")
         return attr == "running" || attr == "curve" || attr == "factor";
+    if (cfg.type == "THERMOSTAT_PID")
+        return attr == "running" || attr == "setpoint" ||
+               attr == "kp" || attr == "ki" || attr == "kd";
     return false;
 }
 
@@ -138,6 +144,11 @@ static bool thermostat_attr_limits(const SensorConfig &cfg, const std::string &a
     } else if (cfg.type == "THERMOSTAT_W") {
         if (attr == "curve") { min = 0.1; max = 5.0; step = thermostat_step(cfg, attr); return true; }
         if (attr == "factor") { min = 0; max = 10; step = thermostat_step(cfg, attr); return true; }
+    } else if (cfg.type == "THERMOSTAT_PID") {
+        if (attr == "setpoint") { min = 0; max = 100; step = thermostat_step(cfg, attr); return true; }
+        if (attr == "kp" || attr == "ki" || attr == "kd") {
+            min = 0; max = 1000; step = thermostat_step(cfg, attr); return true;
+        }
     }
     return false;
 }
@@ -153,6 +164,9 @@ static const char *expose_type(const SensorConfig &cfg, const std::string &attr)
         if (cfg.type == "THERMOSTAT_H" && (attr == "target" || attr == "hysteresis"))
             return "number";
         if (cfg.type == "THERMOSTAT_W" && (attr == "curve" || attr == "factor"))
+            return "number";
+        if (cfg.type == "THERMOSTAT_PID" &&
+            (attr == "setpoint" || attr == "kp" || attr == "ki" || attr == "kd"))
             return "number";
         return "sensor";
     }
@@ -636,7 +650,8 @@ void homed_discovery_handle_mqtt(const std::string &topic, const std::string &pa
             (cfg->driver == "virtual" && cfg->type == "SWITCH");
         const bool virtual_input = cfg->driver == "virtual" && cfg->type == "INPUT";
         const bool thermostat = cfg->driver == "virtual" &&
-                              (cfg->type == "THERMOSTAT_H" || cfg->type == "THERMOSTAT_W");
+                              (cfg->type == "THERMOSTAT_H" || cfg->type == "THERMOSTAT_W" ||
+                               cfg->type == "THERMOSTAT_PID");
         if (!controllable && !virtual_input && !thermostat) continue;
 
         cJSON *value_item = item;
@@ -692,6 +707,10 @@ void homed_discovery_handle_mqtt(const std::string &topic, const std::string &pa
             bool factor_set = false; float factor = 0;
             bool target_set = false; float target = 0;
             bool hysteresis_set = false; float hysteresis = 0;
+            bool pid_setpoint_set = false; float pid_setpoint = 0;
+            bool pid_kp_set = false; float pid_kp = 0;
+            bool pid_ki_set = false; float pid_ki = 0;
+            bool pid_kd_set = false; float pid_kd = 0;
 
             /* HOMEd отправляет команды в виде {"sensor_id-attr": value},
                поэтому используем уже разобранный value_item и атрибут attr. */
@@ -700,7 +719,11 @@ void homed_discovery_handle_mqtt(const std::string &topic, const std::string &pa
                     running_set = true;
                     running = cJSON_IsTrue(value_item) || (cJSON_IsNumber(value_item) && value_item->valuedouble != 0);
                 } else if (attr == "target") {
-                    if (cJSON_IsNumber(value_item)) { target_set = true; target = (float)value_item->valuedouble; }
+                    if (cfg->type == "THERMOSTAT_PID") {
+                        if (cJSON_IsNumber(value_item) && std::isfinite(value_item->valuedouble)) {
+                            pid_setpoint_set = true; pid_setpoint = (float)value_item->valuedouble;
+                        }
+                    } else if (cJSON_IsNumber(value_item)) { target_set = true; target = (float)value_item->valuedouble; }
                     else if (cJSON_IsString(value_item)) {
                         char *end = nullptr;
                         double d = strtod(value_item->valuestring, &end);
@@ -714,6 +737,22 @@ void homed_discovery_handle_mqtt(const std::string &topic, const std::string &pa
                     if (cJSON_IsNumber(value_item)) { curve_set = true; curve = (float)value_item->valuedouble; }
                 } else if (attr == "factor") {
                     if (cJSON_IsNumber(value_item)) { factor_set = true; factor = (float)value_item->valuedouble; }
+                } else if (attr == "setpoint") {
+                    if (cJSON_IsNumber(value_item) && std::isfinite(value_item->valuedouble)) {
+                        pid_setpoint_set = true; pid_setpoint = (float)value_item->valuedouble;
+                    }
+                } else if (attr == "kp") {
+                    if (cJSON_IsNumber(value_item) && std::isfinite(value_item->valuedouble)) {
+                        pid_kp_set = true; pid_kp = (float)value_item->valuedouble;
+                    }
+                } else if (attr == "ki") {
+                    if (cJSON_IsNumber(value_item) && std::isfinite(value_item->valuedouble)) {
+                        pid_ki_set = true; pid_ki = (float)value_item->valuedouble;
+                    }
+                } else if (attr == "kd") {
+                    if (cJSON_IsNumber(value_item) && std::isfinite(value_item->valuedouble)) {
+                        pid_kd_set = true; pid_kd = (float)value_item->valuedouble;
+                    }
                 }
             }
 
@@ -734,12 +773,17 @@ void homed_discovery_handle_mqtt(const std::string &topic, const std::string &pa
                 if (cJSON_IsNumber(v)) { target_set = true; target = (float)v->valuedouble; }
                 v = cJSON_GetObjectItem(item, "targetTemperature");
                 if (cJSON_IsNumber(v)) {
-                    target_set = true;
-                    target = (float)v->valuedouble;
-                    if (cfg->type == "THERMOSTAT_W" && !cfg->setpoint_id.empty() && s_virtual_input_cb) {
-                        char buffer[40];
-                        snprintf(buffer, sizeof(buffer), "%.10g", v->valuedouble);
-                        s_virtual_input_cb(cfg->setpoint_id, buffer);
+                    if (cfg->type == "THERMOSTAT_PID") {
+                        pid_setpoint_set = true;
+                        pid_setpoint = (float)v->valuedouble;
+                    } else {
+                        target_set = true;
+                        target = (float)v->valuedouble;
+                        if (cfg->type == "THERMOSTAT_W" && !cfg->setpoint_id.empty() && s_virtual_input_cb) {
+                            char buffer[40];
+                            snprintf(buffer, sizeof(buffer), "%.10g", v->valuedouble);
+                            s_virtual_input_cb(cfg->setpoint_id, buffer);
+                        }
                     }
                 }
                 v = cJSON_GetObjectItem(item, "hysteresis");
@@ -748,15 +792,48 @@ void homed_discovery_handle_mqtt(const std::string &topic, const std::string &pa
                 if (cJSON_IsNumber(v)) { curve_set = true; curve = (float)v->valuedouble; }
                 v = cJSON_GetObjectItem(item, "factor");
                 if (cJSON_IsNumber(v)) { factor_set = true; factor = (float)v->valuedouble; }
+                if (cfg->type == "THERMOSTAT_PID") {
+                    v = cJSON_GetObjectItem(item, "setpoint");
+                    if (cJSON_IsNumber(v) && std::isfinite(v->valuedouble)) {
+                        pid_setpoint_set = true; pid_setpoint = (float)v->valuedouble;
+                    }
+                    v = cJSON_GetObjectItem(item, "kp");
+                    if (cJSON_IsNumber(v) && std::isfinite(v->valuedouble)) {
+                        pid_kp_set = true; pid_kp = (float)v->valuedouble;
+                    }
+                    v = cJSON_GetObjectItem(item, "ki");
+                    if (cJSON_IsNumber(v) && std::isfinite(v->valuedouble)) {
+                        pid_ki_set = true; pid_ki = (float)v->valuedouble;
+                    }
+                    v = cJSON_GetObjectItem(item, "kd");
+                    if (cJSON_IsNumber(v) && std::isfinite(v->valuedouble)) {
+                        pid_kd_set = true; pid_kd = (float)v->valuedouble;
+                    }
+                    v = cJSON_GetObjectItem(item, "target");
+                    if (!pid_setpoint_set && cJSON_IsNumber(v) && std::isfinite(v->valuedouble)) {
+                        pid_setpoint_set = true; pid_setpoint = (float)v->valuedouble;
+                    }
+                }
             }
 
-            if (cfg->type == "THERMOSTAT_W") {
+            if (cfg->type == "THERMOSTAT_PID") {
+                if (!running_set && !pid_setpoint_set && !pid_kp_set && !pid_ki_set && !pid_kd_set)
+                    continue;
+                if (!const_cast<SensorManager*>(s_manager)->setPidThermostatRuntime(
+                    cfg->id, running_set, running,
+                    pid_setpoint_set, pid_setpoint,
+                    pid_kp_set, pid_kp,
+                    pid_ki_set, pid_ki,
+                    pid_kd_set, pid_kd,
+                    false, false, false, 0)) {
+                    ESP_LOGW(TAG, "failed to update PID thermostat %s from MQTT", cfg->id.c_str());
+                }
+            } else if (cfg->type == "THERMOSTAT_W") {
                 const_cast<SensorManager*>(s_manager)->setWeatherThermostatRuntime(cfg->id, running_set, running, curve_set, curve, factor_set, factor);
             } else {
                 const_cast<SensorManager*>(s_manager)->setThermostatRuntime(cfg->id, running_set, running, target_set, target, hysteresis_set, hysteresis);
             }
-            /* setThermostatRuntime()/setWeatherThermostatRuntime() вызывают notifyChanged(),
-               который публикует телеметрию в /fd/. */
+            /* Runtime setters вызывают notifyChanged(), который публикует телеметрию в /fd/. */
             continue;
         }
 

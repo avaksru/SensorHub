@@ -492,6 +492,72 @@ static int l_thermostat_set(lua_State *L) {
     return 1;
 }
 
+/* pid_set(id, running?, setpoint?, kp?, ki?, kd?, tuner?) — изменить runtime-параметры
+   виртуального PID-термостата (THERMOSTAT_PID). Параметры optional; nil — не менять.
+   Состояние хранится в virtual_state (persist зависит от настройки элемента).
+   Возвращает true/false. */
+static int l_pid_set(lua_State *L) {
+    const char *id = luaL_checkstring(L, 1);
+    bool has_running = false, running = false;
+    bool has_setpoint = false, has_kp = false, has_ki = false, has_kd = false;
+    bool has_tuner = false, has_tuner_type = false;
+    float setpoint = 0.0f, kp = 0.0f, ki = 0.0f, kd = 0.0f;
+    bool tuner_enabled = false;
+    int tuner_type = 0;
+    if (lua_gettop(L) >= 2 && !lua_isnil(L, 2)) {
+        has_running = true;
+        running = lua_toboolean(L, 2);
+    }
+    if (lua_gettop(L) >= 3 && !lua_isnil(L, 3)) {
+        has_setpoint = true;
+        setpoint = (float)luaL_checknumber(L, 3);
+    }
+    if (lua_gettop(L) >= 4 && !lua_isnil(L, 4)) {
+        has_kp = true;
+        kp = (float)luaL_checknumber(L, 4);
+    }
+    if (lua_gettop(L) >= 5 && !lua_isnil(L, 5)) {
+        has_ki = true;
+        ki = (float)luaL_checknumber(L, 5);
+    }
+    if (lua_gettop(L) >= 6 && !lua_isnil(L, 6)) {
+        has_kd = true;
+        kd = (float)luaL_checknumber(L, 6);
+    }
+    if (lua_gettop(L) >= 7 && !lua_isnil(L, 7)) {
+        has_tuner = true;
+        tuner_enabled = lua_toboolean(L, 7);
+    }
+    if (lua_gettop(L) >= 8 && !lua_isnil(L, 8)) {
+        has_tuner_type = true;
+        tuner_type = (int)luaL_checkinteger(L, 8);
+    }
+
+    const SensorConfig *cfg = nullptr;
+    if (s_src) {
+        for (auto &c : s_src->configs()) {
+            if (c.driver == "virtual" && c.type == "THERMOSTAT_PID" && c.id == id) {
+                cfg = &c;
+                break;
+            }
+        }
+    }
+    if (!cfg)
+        return luaL_error(L, "pid_set: PID-термостат '%s' не найден", id);
+
+    bool ok = s_src->setPidThermostatRuntime(id,
+                                             has_running, running,
+                                             has_setpoint, setpoint,
+                                             has_kp, kp,
+                                             has_ki, ki,
+                                             has_kd, kd,
+                                             has_tuner, tuner_enabled, has_tuner_type, tuner_type);
+    if (!ok)
+        return luaL_error(L, "pid_set: не удалось изменить состояние термостата '%s'", id);
+    lua_pushboolean(L, 1);
+    return 1;
+}
+
 /* mqtt_publish(topic, payload, retain?); payload по умолчанию "", retain по умолчанию false */
 static int l_mqtt_publish(lua_State *L) {
     const char *topic = luaL_checkstring(L, 1);
@@ -1942,6 +2008,7 @@ static bool vm_open(void) {
     lua_register(s_L, "virtual_set", l_virtual_set);
     lua_register(s_L, "thermostat_set", l_thermostat_set);
     lua_register(s_L, "weather_thermostat_set", l_thermostat_set);
+    lua_register(s_L, "pid_set", l_pid_set);
     lua_register(s_L, "mqtt_publish", l_mqtt_publish);
     lua_register(s_L, "mqtt_connected", l_mqtt_connected);
     lua_register(s_L, "mqtt_subscribe", l_mqtt_subscribe);

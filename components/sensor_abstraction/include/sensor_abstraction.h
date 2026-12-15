@@ -28,6 +28,9 @@ public:
        сенсор работает только на чтение. */
     virtual bool isControllable() const { return false; }
     virtual bool setControl(int value) { return false; }
+    virtual bool setControlTransient(int value) { return setControl(value); }
+    virtual void shutdown() {}
+    virtual void waitForShutdown() {}
     virtual ~GenericSensor() = default;
 };
 

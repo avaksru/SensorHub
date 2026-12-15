@@ -95,6 +95,22 @@ static cJSON *sensor_to_json(const SensorConfig &s) {
             if (!s.room_factor_attr.empty()) cJSON_AddStringToObject(o, "room_factor_attr", s.room_factor_attr.c_str());
         }
     }
+    if (s.driver == "virtual" && s.type == "THERMOSTAT_PID") {
+        cJSON_AddNumberToObject(o, "pid_setpoint", s.pid_setpoint);
+        cJSON_AddNumberToObject(o, "pid_kp", s.pid_kp);
+        cJSON_AddNumberToObject(o, "pid_ki", s.pid_ki);
+        cJSON_AddNumberToObject(o, "pid_kd", s.pid_kd);
+        cJSON_AddNumberToObject(o, "pid_dt_ms", (double)s.pid_dt_ms);
+        cJSON_AddNumberToObject(o, "pid_out_min", (double)s.pid_out_min);
+        cJSON_AddNumberToObject(o, "pid_out_max", (double)s.pid_out_max);
+        cJSON_AddBoolToObject(o, "pid_direction", s.pid_direction);
+        cJSON_AddBoolToObject(o, "pid_mode", s.pid_mode);
+        cJSON_AddBoolToObject(o, "pid_tuner_enabled", s.pid_tuner_enabled);
+        cJSON_AddNumberToObject(o, "pid_tuner_type", (double)s.pid_tuner_type);
+        if (!s.sensor_id.empty()) cJSON_AddStringToObject(o, "sensor_id", s.sensor_id.c_str());
+        if (!s.sensor_attr.empty()) cJSON_AddStringToObject(o, "sensor_attr", s.sensor_attr.c_str());
+        if (!s.actuator_id.empty()) cJSON_AddStringToObject(o, "actuator_id", s.actuator_id.c_str());
+    }
     return o;
 }
 
@@ -174,6 +190,17 @@ esp_err_t config_store_sensors_from_json(const std::string &json, SensorSystemCo
             if ((v = cJSON_GetObjectItem(item, "setpoint_attr")) && cJSON_IsString(v)) s.setpoint_attr = v->valuestring;
             if ((v = cJSON_GetObjectItem(item, "room_factor_id")) && cJSON_IsString(v)) s.room_factor_id = v->valuestring;
             if ((v = cJSON_GetObjectItem(item, "room_factor_attr")) && cJSON_IsString(v)) s.room_factor_attr = v->valuestring;
+            if ((v = cJSON_GetObjectItem(item, "pid_setpoint")) && cJSON_IsNumber(v)) s.pid_setpoint = (float)v->valuedouble;
+            if ((v = cJSON_GetObjectItem(item, "pid_kp")) && cJSON_IsNumber(v)) s.pid_kp = (float)v->valuedouble;
+            if ((v = cJSON_GetObjectItem(item, "pid_ki")) && cJSON_IsNumber(v)) s.pid_ki = (float)v->valuedouble;
+            if ((v = cJSON_GetObjectItem(item, "pid_kd")) && cJSON_IsNumber(v)) s.pid_kd = (float)v->valuedouble;
+            if ((v = cJSON_GetObjectItem(item, "pid_dt_ms")) && cJSON_IsNumber(v)) s.pid_dt_ms = (uint32_t)v->valuedouble;
+            if ((v = cJSON_GetObjectItem(item, "pid_out_min")) && cJSON_IsNumber(v)) s.pid_out_min = (int16_t)v->valuedouble;
+            if ((v = cJSON_GetObjectItem(item, "pid_out_max")) && cJSON_IsNumber(v)) s.pid_out_max = (int16_t)v->valuedouble;
+            if ((v = cJSON_GetObjectItem(item, "pid_direction")) && cJSON_IsBool(v)) s.pid_direction = cJSON_IsTrue(v);
+            if ((v = cJSON_GetObjectItem(item, "pid_mode")) && cJSON_IsBool(v)) s.pid_mode = cJSON_IsTrue(v);
+            if ((v = cJSON_GetObjectItem(item, "pid_tuner_enabled")) && cJSON_IsBool(v)) s.pid_tuner_enabled = cJSON_IsTrue(v);
+            if ((v = cJSON_GetObjectItem(item, "pid_tuner_type")) && cJSON_IsNumber(v)) s.pid_tuner_type = (int)v->valuedouble;
             if ((v = cJSON_GetObjectItem(item, "units")) && cJSON_IsObject(v)) {
                 for (cJSON *uv = v->child; uv; uv = uv->next)
                     if (uv->string && cJSON_IsString(uv)) s.units[uv->string] = uv->valuestring;

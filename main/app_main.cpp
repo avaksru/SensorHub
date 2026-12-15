@@ -93,7 +93,24 @@ extern "C" void app_main(void)
            bool target_set, float target,
            bool hysteresis_set, float hysteresis,
            bool curve_set, float curve,
-           bool factor_set, float factor) {
+           bool factor_set, float factor,
+           bool pid_running_set, bool pid_running,
+           bool pid_setpoint_set, float pid_setpoint,
+           bool pid_kp_set, float pid_kp,
+           bool pid_ki_set, float pid_ki,
+           bool pid_kd_set, float pid_kd,
+           bool pid_tuner_set, bool pid_tuner,
+           bool pid_tuner_type_set, int pid_tuner_type) {
+            if (pid_running_set || pid_setpoint_set || pid_kp_set || pid_ki_set || pid_kd_set ||
+                pid_tuner_set || pid_tuner_type_set) {
+                return manager.setPidThermostatRuntime(id, pid_running_set, pid_running,
+                                                       pid_setpoint_set, pid_setpoint,
+                                                       pid_kp_set, pid_kp,
+                                                       pid_ki_set, pid_ki,
+                                                       pid_kd_set, pid_kd,
+                                                       pid_tuner_set, pid_tuner,
+                                                       pid_tuner_type_set, pid_tuner_type);
+            }
             if (curve_set || factor_set) {
                 return manager.setWeatherThermostatRuntime(id, running_set, running,
                                                            curve_set, curve,
