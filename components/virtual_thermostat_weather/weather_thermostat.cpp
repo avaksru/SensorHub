@@ -91,11 +91,19 @@ bool VirtualWeatherThermostatAdapter::readData(SensorDataMap &outData) {
     float t_supply = NAN;
     bool valid = std::isfinite(t_outdoor);
 
+    /* Коэффициент влияния: приоритет у внешнего ввода (room_factor_id/attr),
+       fallback — внутреннее runtime-состояние. */
+    float factor = st.factor;
+    if (!cfg_.room_factor_id.empty() && !cfg_.room_factor_attr.empty()) {
+        float ext_factor = readSensor(cfg_.room_factor_id, cfg_.room_factor_attr);
+        if (std::isfinite(ext_factor)) factor = ext_factor;
+    }
+
     if (st.running && valid) {
         if (std::isfinite(t_setpoint)) {
             t_supply = t_setpoint + st.curve * (t_setpoint - t_outdoor);
             if (std::isfinite(t_room))
-                t_supply += st.factor * (t_setpoint - t_room);
+                t_supply += factor * (t_setpoint - t_room);
         } else {
             /* Без заданной температуры считаем по базовой кривой относительно 20 °C */
             const float t_base = 20.0f;
@@ -109,11 +117,11 @@ bool VirtualWeatherThermostatAdapter::readData(SensorDataMap &outData) {
     if (std::isfinite(t_setpoint)) outData["target"] = t_setpoint;
     if (std::isfinite(t_supply)) outData["supply"] = t_supply;
     outData["curve"] = st.curve;
-    outData["factor"] = st.factor;
+    outData["factor"] = factor;
     outData["running"] = st.running ? 1.0f : 0.0f;
 
     ESP_LOGI(TAG, "%s: supply=%.2f, outdoor=%.2f, room=%.2f, target=%.2f, curve=%.2f, factor=%.2f",
-             cfg_.id.c_str(), t_supply, t_outdoor, t_room, t_setpoint, st.curve, st.factor);
+             cfg_.id.c_str(), t_supply, t_outdoor, t_room, t_setpoint, st.curve, factor);
 
     online_ = true;
     return true;

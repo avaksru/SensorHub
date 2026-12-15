@@ -123,14 +123,21 @@ static bool thermostat_attr_controllable(const SensorConfig &cfg, const std::str
     return false;
 }
 
+static double thermostat_step(const SensorConfig &cfg, const std::string &attr) {
+    const auto it = cfg.precision.find(attr);
+    const int p = (it != cfg.precision.end() && it->second >= 0 && it->second <= SensorConfig::max_precision)
+        ? it->second : SensorConfig::default_precision;
+    return std::pow(10.0, -static_cast<double>(p));
+}
+
 static bool thermostat_attr_limits(const SensorConfig &cfg, const std::string &attr,
                                    double &min, double &max, double &step) {
     if (cfg.type == "THERMOSTAT_H") {
-        if (attr == "target") { min = 5; max = 35; step = 0.5; return true; }
-        if (attr == "hysteresis") { min = 0; max = 10; step = 0.5; return true; }
+        if (attr == "target") { min = 0; max = 100; step = thermostat_step(cfg, attr); return true; }
+        if (attr == "hysteresis") { min = 0; max = 10; step = thermostat_step(cfg, attr); return true; }
     } else if (cfg.type == "THERMOSTAT_W") {
-        if (attr == "curve") { min = 0.1; max = 5.0; step = 0.1; return true; }
-        if (attr == "factor") { min = 0; max = 10; step = 0.1; return true; }
+        if (attr == "curve") { min = 0.1; max = 5.0; step = thermostat_step(cfg, attr); return true; }
+        if (attr == "factor") { min = 0; max = 10; step = thermostat_step(cfg, attr); return true; }
     }
     return false;
 }
@@ -155,7 +162,7 @@ static const char *expose_type(const SensorConfig &cfg, const std::string &attr)
 static std::string infer_unit(const std::string &attr, const std::map<std::string, std::string> &units) {
     auto it = units.find(attr);
     if (it != units.end()) return it->second;
-    if (attr == "temperature" || attr.find("temp") != std::string::npos) return "В°C";
+    if (attr == "temperature" || attr.find("temp") != std::string::npos) return "°C";
     if (attr == "humidity" || attr == "hum") return "%";
     if (attr == "pressure") return "kPa";
     if (attr == "voltage") return "V";
@@ -326,6 +333,11 @@ void homed_discovery_publish_layout() {
                 if (!unit.empty()) cJSON_AddStringToObject(opt, "unit", unit.c_str());
             }
             if (numeric && !is_number && strcmp(type, "toggle") != 0 && strcmp(type, "binary") != 0) {
+                const auto precision = cfg.precision.find(attr);
+                cJSON_AddNumberToObject(opt, "round",
+                    precision == cfg.precision.end() ? SensorConfig::default_precision : precision->second);
+            }
+            if (thermostat_cfg && is_number && strcmp(type, "toggle") != 0 && strcmp(type, "binary") != 0) {
                 const auto precision = cfg.precision.find(attr);
                 cJSON_AddNumberToObject(opt, "round",
                     precision == cfg.precision.end() ? SensorConfig::default_precision : precision->second);

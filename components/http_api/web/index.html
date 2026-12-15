@@ -896,10 +896,14 @@ function render(){
       const state=!!td.state;
       const temp=Number.isFinite(+tempV)?num(tempV,precisionFor(s,'temperature')):'—';
       const draft=thermostatDraft[s.id];
-      const target=draft?draft.target:(Number.isFinite(+tgtV)?num(tgtV,2):'');
-      const hysteresis=draft?draft.hysteresis:(Number.isFinite(+hystV)?num(hystV,2):'');
+      const pTarget=precisionFor(s,'target');
+      const pHyst=precisionFor(s,'hysteresis');
+      const target=draft?draft.target:(Number.isFinite(+tgtV)?num(tgtV,pTarget):'');
+      const hysteresis=draft?draft.hysteresis:(Number.isFinite(+hystV)?num(hystV,pHyst):'');
+      const stepTarget=Math.pow(10,-pTarget);
+      const stepHyst=Math.pow(10,-pHyst);
       body='<div class="kv"><span>Температура</span><b>'+(temp==='—'?'—':temp+' °C')+'</b></div>'
-        +'<div class="kv vinrow"><span>Цель ± гист.</span><input class="vin th-tgt" data-th="'+H(s.id)+'" value="'+H(target)+'" type="number" step="0.1" title="Целевая температура"><input class="vin th-hyst" data-th="'+H(s.id)+'" value="'+H(hysteresis)+'" type="number" step="0.1" min="0" title="Гистерезис"><button type="button" class="vset th-set" data-th="'+H(s.id)+'" title="Применить">✔</button></div>'
+        +'<div class="kv vinrow"><span>Цель ± гист.</span><input class="vin th-tgt" data-th="'+H(s.id)+'" value="'+H(target)+'" type="number" step="'+stepTarget+'" title="Целевая температура"><input class="vin th-hyst" data-th="'+H(s.id)+'" value="'+H(hysteresis)+'" type="number" step="'+stepHyst+'" min="0" title="Гистерезис"><button type="button" class="vset th-set" data-th="'+H(s.id)+'" title="Применить">✔</button></div>'
         +'<div class="kv"><span>Точность MQTT/API</span><b>'+precisionButton(s,'temperature','T')+precisionButton(s,'target','ц')+precisionButton(s,'hysteresis','г')+'</b></div>'
         +'<div class="kv"><span>Состояние</span><b>'+(running?'работает':'остановлен')+' · выход '+(state?'ВКЛ':'ВЫКЛ')+'</b></div>'
         +'<div class="act" style="margin-top:8px"><button class="b gh th-run" data-th="'+H(s.id)+'" data-run="'+(running?0:1)+'" style="min-height:28px">'+(running?'⏹ Остановить':'▶ Запустить')+'</button></div>';
