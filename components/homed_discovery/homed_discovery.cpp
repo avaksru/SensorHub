@@ -524,6 +524,62 @@ void homed_discovery_publish_telemetry(
     cJSON_Delete(root);
 }
 
+/* Проверяет, включён ли у сенсора флаг homed_discovery. */
+static bool sensor_homed_enabled(const std::string &sensor_id) {
+    if (!s_manager) return false;
+    for (const auto &cfg : s_manager->configs()) {
+        if (cfg.id == sensor_id) return cfg.homed_discovery;
+    }
+    return false;
+}
+
+/* Публикация одного значения в топик /fd/.
+   Используется, когда значение изменилось из web-UI или Lua, чтобы HOMEd
+   получил обновление немедленно, не дожидаясь следующего цикла опроса. */
+void homed_discovery_publish_single_value(
+    const std::string &sensor_id, const std::string &attr, double value) {
+    ensure_topics();
+    if (!mqtt_connected()) return;
+    if (!sensor_homed_enabled(sensor_id)) return;
+
+    std::string key = attr.empty() ? sensor_id : sensor_id + "-" + attr;
+    cJSON *root = cJSON_CreateObject();
+    if (!root) return;
+    if (s_manager)
+        cJSON_AddNumberToObject(root, key.c_str(), s_manager->roundForTelemetry(sensor_id, attr, value));
+    else
+        cJSON_AddNumberToObject(root, key.c_str(), value);
+    char *str = cJSON_PrintUnformatted(root);
+    cJSON_Delete(root);
+    if (str) {
+        mqtt_manager_publish(s_fd_topic, str);
+        cJSON_free(str);
+    }
+}
+
+void homed_discovery_publish_single_value(
+    const std::string &sensor_id, const std::string &attr, const std::string &value) {
+    ensure_topics();
+    if (!mqtt_connected()) return;
+    if (!sensor_homed_enabled(sensor_id)) return;
+
+    std::string key = attr.empty() ? sensor_id : sensor_id + "-" + attr;
+    cJSON *root = cJSON_CreateObject();
+    if (!root) return;
+    char *end = nullptr;
+    double numeric = strtod(value.c_str(), &end);
+    if (!value.empty() && end && end != value.c_str() && *end == '\0' && std::isfinite(numeric))
+        cJSON_AddNumberToObject(root, key.c_str(), s_manager ? s_manager->roundForTelemetry(sensor_id, attr, numeric) : numeric);
+    else
+        cJSON_AddStringToObject(root, key.c_str(), value.c_str());
+    char *str = cJSON_PrintUnformatted(root);
+    cJSON_Delete(root);
+    if (str) {
+        mqtt_manager_publish(s_fd_topic, str);
+        cJSON_free(str);
+    }
+}
+
 void homed_discovery_publish_availability(bool online, bool retain) {
     ensure_topics();
     mqtt_manager_publish(s_state_topic, online ? "{\"status\":\"online\"}" : "{\"status\":\"offline\"}", retain);
@@ -613,6 +669,7 @@ void homed_discovery_handle_mqtt(const std::string &topic, const std::string &pa
                 ESP_LOGW(TAG, "failed to set virtual input %s", cfg->id.c_str());
             else
                 ESP_LOGI(TAG, "virtual input %s updated from MQTT", cfg->id.c_str());
+            /* setVirtualInput() вызывает notifyChanged(), который публикует телеметрию в /fd/ */
             continue;
         }
 
@@ -623,29 +680,50 @@ void homed_discovery_handle_mqtt(const std::string &topic, const std::string &pa
             bool factor_set = false; float factor = 0;
             bool target_set = false; float target = 0;
             bool hysteresis_set = false; float hysteresis = 0;
+
+            /* HOMEd отправляет команды в виде {"sensor_id-attr": value},
+               поэтому используем уже разобранный value_item и атрибут attr. */
+            if (value_item) {
+                if (attr == "running") {
+                    running_set = true;
+                    running = cJSON_IsTrue(value_item) || (cJSON_IsNumber(value_item) && value_item->valuedouble != 0);
+                } else if (attr == "target") {
+                    if (cJSON_IsNumber(value_item)) { target_set = true; target = (float)value_item->valuedouble; }
+                    else if (cJSON_IsString(value_item)) {
+                        char *end = nullptr;
+                        double d = strtod(value_item->valuestring, &end);
+                        if (!value_item->valuestring || !*value_item->valuestring || end == value_item->valuestring || *end != '\0' || !std::isfinite(d)) {
+                            target_set = false;
+                        } else { target_set = true; target = (float)d; }
+                    }
+                } else if (attr == "hysteresis") {
+                    if (cJSON_IsNumber(value_item)) { hysteresis_set = true; hysteresis = (float)value_item->valuedouble; }
+                } else if (attr == "curve") {
+                    if (cJSON_IsNumber(value_item)) { curve_set = true; curve = (float)value_item->valuedouble; }
+                } else if (attr == "factor") {
+                    if (cJSON_IsNumber(value_item)) { factor_set = true; factor = (float)value_item->valuedouble; }
+                }
+            }
+
+            /* Также поддерживаем объектный формат {"target":21.5,"running":true}
+               и HOMEd-совместимые поля targetTemperature/systemMode. */
             if (cJSON_IsObject(item)) {
                 cJSON *v = cJSON_GetObjectItem(item, "running");
                 if (cJSON_IsBool(v) || cJSON_IsNumber(v)) {
                     running_set = true;
                     running = cJSON_IsTrue(v) || (cJSON_IsNumber(v) && v->valuedouble != 0);
                 }
-                /* обратная совместимость с HOMEd-термостатом */
                 v = cJSON_GetObjectItem(item, "systemMode");
                 if (cJSON_IsString(v)) {
                     running_set = true;
                     running = strcmp(v->valuestring, "off") != 0;
                 }
                 v = cJSON_GetObjectItem(item, "target");
-                if (cJSON_IsNumber(v)) {
-                    target_set = true;
-                    target = (float)v->valuedouble;
-                }
-                /* обратная совместимость с HOMEd-термостатом */
+                if (cJSON_IsNumber(v)) { target_set = true; target = (float)v->valuedouble; }
                 v = cJSON_GetObjectItem(item, "targetTemperature");
                 if (cJSON_IsNumber(v)) {
                     target_set = true;
                     target = (float)v->valuedouble;
-                    /* для погодозависимого термостата target — это setpoint_id INPUT */
                     if (cfg->type == "THERMOSTAT_W" && !cfg->setpoint_id.empty() && s_virtual_input_cb) {
                         char buffer[40];
                         snprintf(buffer, sizeof(buffer), "%.10g", v->valuedouble);
@@ -659,11 +737,14 @@ void homed_discovery_handle_mqtt(const std::string &topic, const std::string &pa
                 v = cJSON_GetObjectItem(item, "factor");
                 if (cJSON_IsNumber(v)) { factor_set = true; factor = (float)v->valuedouble; }
             }
+
             if (cfg->type == "THERMOSTAT_W") {
                 const_cast<SensorManager*>(s_manager)->setWeatherThermostatRuntime(cfg->id, running_set, running, curve_set, curve, factor_set, factor);
             } else {
                 const_cast<SensorManager*>(s_manager)->setThermostatRuntime(cfg->id, running_set, running, target_set, target, hysteresis_set, hysteresis);
             }
+            /* setThermostatRuntime()/setWeatherThermostatRuntime() вызывают notifyChanged(),
+               который публикует телеметрию в /fd/. */
             continue;
         }
 
@@ -704,6 +785,7 @@ void homed_discovery_handle_mqtt(const std::string &topic, const std::string &pa
             ESP_LOGW(TAG, "failed to control %s", cfg->id.c_str());
         else
             ESP_LOGI(TAG, "control: %s -> %d", cfg->id.c_str(), value);
+        /* setControl() вызывает notifyChanged(), который публикует телеметрию в /fd/ */
     }
     cJSON_Delete(root);
 }

@@ -588,6 +588,14 @@ static esp_err_t virtual_post_handler(httpd_req_t *req) {
     }
     if (!cfg->persist)
         ESP_LOGI(TAG, "virtual '%s': значение без сохранения (persist выключен)", id.c_str());
+
+    /* virtual_post_handler пишет в virtual_state напрямую, без notifyChanged(),
+       поэтому для INPUT публикуем изменение сами в {prefix}/fd/custom/{deviceID}.
+       SWITCH управляется через /api/control, где notifyChanged() уже сработает. */
+    if (cfg->type == "INPUT") {
+        homed_discovery_publish_single_value(id, "", raw);
+    }
+
     httpd_resp_set_type(req, "application/json");
     return httpd_resp_sendstr(req, "{\"status\":\"ok\"}");
 }
@@ -701,6 +709,10 @@ static esp_err_t thermostat_post_handler(httpd_req_t *req) {
         httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "failed to set thermostat state");
         return ESP_FAIL;
     }
+
+    /* SensorManager::setThermostatRuntime()/setWeatherThermostatRuntime() уже
+       вызывают notifyChanged(), который публикует телеметрию в {prefix}/fd/custom/{deviceID}. */
+
     httpd_resp_set_type(req, "application/json");
     return httpd_resp_sendstr(req, "{\"status\":\"ok\"}");
 }
@@ -728,6 +740,10 @@ static esp_err_t control_post_handler(httpd_req_t *req) {
         httpd_resp_send_err(req, HTTPD_404_NOT_FOUND, "element not found or not controllable");
         return ESP_FAIL;
     }
+
+    /* SensorManager::setControl() уже вызывает notifyChanged(), который
+       публикует телеметрию в {prefix}/fd/custom/{deviceID} для HOMEd. */
+
     httpd_resp_set_type(req, "application/json");
     return httpd_resp_sendstr(req, "{\"status\":\"ok\"}");
 }
@@ -2301,7 +2317,9 @@ static esp_err_t config_post_handler(httpd_req_t *req) {
     if (s_manager) {
         std::string changed_id;
         int changed_count = find_single_changed_sensor(previous, cfg.sensors, changed_id);
-        if (changed_count == 1) {
+        if (changed_count == 1 && previous.size() == cfg.sensors.size()) {
+            /* Изменился ровно один датчик, без добавления/удаления —
+               переинициализируем и опрашиваем только его. */
             const SensorConfig *new_cfg = nullptr;
             for (const auto &sc : cfg.sensors) {
                 if (sc.id == changed_id) { new_cfg = &sc; break; }
@@ -2309,9 +2327,10 @@ static esp_err_t config_post_handler(httpd_req_t *req) {
             if (new_cfg && !s_manager->reinitAndPollOne(changed_id, *new_cfg)) {
                 ESP_LOGW(TAG, "config_post: reinitAndPollOne failed for %s", changed_id.c_str());
             }
-        } else if (changed_count > 1 || previous.empty()) {
-            /* 0 изменений — конфиг совпал с текущим, ничего не делаем.
-               >1 — затронуты несколько датчиков или шины, нужен полный reload. */
+        } else if (changed_count != 0 || previous.size() != cfg.sensors.size() || previous.empty()) {
+            /* Добавление/удаление датчика, изменение шин или нескольких
+               датчиков — полный reload(). changed_count == 0 без смены
+               размера означает, что конфиг совпал с текущим. */
             if (!s_manager->reload(cfg)) {
                 httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "sensor reload failed");
                 return ESP_FAIL;

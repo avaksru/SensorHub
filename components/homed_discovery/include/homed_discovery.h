@@ -27,6 +27,14 @@ void homed_discovery_publish_layout();
 void homed_discovery_publish_telemetry(
     const std::map<std::string, SensorDataMap> &polled);
 
+/* Публикация одного значения в топик /fd/ (например, при изменении из web-UI).
+   value публикуется как JSON: {"sensor_id-attr": value} или {"sensor_id": value}.
+   Если attr пустой, ключом становится sensor_id. */
+void homed_discovery_publish_single_value(
+    const std::string &sensor_id, const std::string &attr, double value);
+void homed_discovery_publish_single_value(
+    const std::string &sensor_id, const std::string &attr, const std::string &value);
+
 /* Публикация доступности устройства (online/offline).
    retain — установить флаг retain (обычно true только для online при подключении). */
 void homed_discovery_publish_availability(bool online, bool retain = false);
