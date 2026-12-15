@@ -1524,8 +1524,11 @@ $('tiles').onclick=e=>{
     if(!Number.isFinite(kp)||kp<0){toast('⚠ Kp должен быть неотрицательным числом');return}
     if(!Number.isFinite(ki)||ki<0){toast('⚠ Ki должен быть неотрицательным числом');return}
     if(!Number.isFinite(kd)||kd<0){toast('⚠ Kd должен быть неотрицательным числом');return}
-    POST('/api/pid',{id,setpoint,kp,ki,kd}).then(r=>{
+    POST('/api/pid',{id,setpoint,kp,ki,kd}).then(async r=>{
       if(!r){toast('⚠ Не удалось применить');return}
+      const updatedConfig=await api('/api/config');
+      if(updatedConfig)cfg=updatedConfig;
+      else toast('⚠ Применено, но не удалось обновить настройки');
       delete thermostatDraft[id];
       tele[id]={...(tele[id]||{}),setpoint,kp,ki,kd};
       render();loadTele();
