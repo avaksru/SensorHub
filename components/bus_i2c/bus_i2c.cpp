@@ -33,9 +33,33 @@ static const BusDescriptor *ensure_i2c_locked(const SensorConfig &cfg)
     conf.scl_pullup_en = GPIO_PULLUP_ENABLE;
     conf.master.clk_speed = 100000;
 
+#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 3, 0) && !CONFIG_I2C_BUS_BACKWARD_CONFIG
+    // i2c_bus_create probes the IDF bus first; probing an unused port logs an error.
+    // Create the bus with the same settings so i2c_bus can adopt its handle.
+    i2c_master_bus_config_t bus_conf = {};
+    bus_conf.i2c_port = d.port;
+    bus_conf.sda_io_num = (gpio_num_t)cfg.sda_gpio;
+    bus_conf.scl_io_num = (gpio_num_t)cfg.scl_gpio;
+    bus_conf.clk_source = I2C_CLK_SRC_DEFAULT;
+    bus_conf.glitch_ignore_cnt = 7;
+    bus_conf.flags.enable_internal_pullup = true;
+    i2c_master_bus_handle_t master_handle = nullptr;
+    esp_err_t err = i2c_new_master_bus(&bus_conf, &master_handle);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "failed to initialize I2C bus %s: %s", cfg.bus.c_str(), esp_err_to_name(err));
+        return nullptr;
+    }
+#endif
+
     i2c_bus_handle_t h = i2c_bus_create(d.port, &conf);
     if (!h) {
         ESP_LOGE(TAG, "failed to create I2C bus %s", cfg.bus.c_str());
+#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 3, 0) && !CONFIG_I2C_BUS_BACKWARD_CONFIG
+        err = i2c_del_master_bus(master_handle);
+        if (err != ESP_OK) {
+            ESP_LOGE(TAG, "failed to release I2C bus %s: %s", cfg.bus.c_str(), esp_err_to_name(err));
+        }
+#endif
         return nullptr;
     }
     d.handle = h;

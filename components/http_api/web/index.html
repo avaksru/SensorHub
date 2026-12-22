@@ -926,27 +926,12 @@ function sensorHint(s,i){
 }
 function render(){
   const T=$('tiles');
-  /* печатает кто-нибудь в поле ввода виртуального элемента? — не сбрасываем */
   const af=document.activeElement;
-  const keep=(()=>{
-    if(!af||!af.classList||!af.classList.contains('vin'))return null;
-    if(af.dataset.v!==undefined)return{kind:'input',id:af.dataset.v,value:af.value,selectionStart:af.type==='text'?af.selectionStart:null,selectionEnd:af.type==='text'?af.selectionEnd:null};
-    if(af.dataset.th!==undefined){
-      let sub='target';
-      if(af.classList.contains('th-hyst'))sub='hysteresis';
-      return{kind:sub,id:af.dataset.th,value:af.value,selectionStart:af.type==='text'?af.selectionStart:null,selectionEnd:af.type==='text'?af.selectionEnd:null};
-    }
-    if(af.dataset.pid!==undefined){
-      let sub='setpoint';
-      if(af.classList.contains('pid-kp'))sub='kp';
-      else if(af.classList.contains('pid-ki'))sub='ki';
-      else if(af.classList.contains('pid-kd'))sub='kd';
-      return{kind:sub,id:af.dataset.pid,value:af.value,selectionStart:af.type==='text'?af.selectionStart:null,selectionEnd:af.type==='text'?af.selectionEnd:null};
-    }
-    return null;
-  })();
+  const row=af&&af.classList.contains('vin')&&T.contains(af)?af.closest('.vinrow'):null;
+  const tile=row&&row.closest('.tile');
+  const template=document.createElement('template');
   /* техническая информация о сенсоре (driver/type/det/interval) теперь в подсказке «?» */
-  T.innerHTML=cfg.sensors.length?cfg.sensors.map((s,i)=>{
+  template.innerHTML=cfg.sensors.length?cfg.sensors.map((s,i)=>{
     let body;
     if(s.driver==='virtual'&&s.type==='INPUT'){
       /* поле ввода — главный элемент карточки */
@@ -1030,31 +1015,27 @@ function render(){
         return '<div class="kv"><span data-u data-s="'+H(s.id)+'" data-a="'+H(a)+'" title="Клик — задать единицы измерения">'+H(a)+'</span><b>'+(chartable?num(v,precisionFor(s,a)):H(v))+un+(chartable?precisionButton(s,a):'')+(es.length>1?'<button class="ord" data-top="1" data-s="'+H(s.id)+'" data-a="'+H(a)+'" title="Клик — показать атрибут первым">⇑</button>':'')+(chartable?'<button class="chart" data-s="'+H(s.id)+'" data-a="'+H(a)+'" title="График и запись истории">📈</button>':'')+'</b></div>'+(j===0&&chartable?'<canvas data-s="'+H(s.id)+'·'+H(a)+'"></canvas>':'');
       }).join('');
     }
-    return `<div class="tile${i===editI?' editing':''}"><h4><span class="ti"><span class="nm">${H(s.id)}</span>${sensorHint(s,i)}</span>${ctlBtn(s.id,tele)}<span class="btns"><button class="edt" data-i="${i}" title="Редактировать">✎</button><button class="del" data-i="${i}" title="Удалить">✕</button></span></h4>${body}</div>`;
+    return `<div class="tile${i===editI?' editing':''}" data-sensor-id="${H(s.id)}" data-sensor-type="${H(s.driver+'|'+s.type)}"><h4><span class="ti"><span class="nm">${H(s.id)}</span>${sensorHint(s,i)}</span>${ctlBtn(s.id,tele)}<span class="btns"><button class="edt" data-i="${i}" title="Редактировать">✎</button><button class="del" data-i="${i}" title="Удалить">✕</button></span></h4>${body}</div>`;
   }).join(''):'<div class="empty">📡<br>Датчики не добавлены — нажмите «＋ Добавить датчик»</div>';
-  /* восстановление фокуса и набранного текста после перерисовки (loadTele каждые 2 с) */
-  if(keep){
-    const inp=T.querySelectorAll('.vin');
-    for(const i of inp){
-      const matches=(()=>{
-        if(keep.kind==='input')return i.dataset.v===keep.id;
-        if(keep.kind==='target'||keep.kind==='hysteresis')return i.dataset.th===keep.id&&i.classList.contains(keep.kind==='target'?'th-tgt':'th-hyst');
-        if(keep.kind==='setpoint')return i.dataset.pid===keep.id&&i.classList.contains('pid-set');
-        if(keep.kind==='kp')return i.dataset.pid===keep.id&&i.classList.contains('pid-kp');
-        if(keep.kind==='ki')return i.dataset.pid===keep.id&&i.classList.contains('pid-ki');
-        if(keep.kind==='kd')return i.dataset.pid===keep.id&&i.classList.contains('pid-kd');
-        return false;
-      })();
-      if(!matches)continue;
-      i.value=keep.value;
-      i.focus();
-      if(i.type==='text'){
-        const start=keep.selectionStart==null?i.value.length:keep.selectionStart;
-        const end=keep.selectionEnd==null?start:keep.selectionEnd;
-        i.setSelectionRange(start,end);
+  const nextTile=tile&&template.content.children[Array.prototype.indexOf.call(T.children,tile)];
+  const nextRow=nextTile&&nextTile.children[Array.prototype.indexOf.call(tile.children,row)];
+  if(tile&&nextTile&&nextRow&&tile.dataset.sensorId===nextTile.dataset.sensorId&&
+     tile.dataset.sensorType===nextTile.dataset.sensorType&&row.className===nextRow.className&&
+     Array.from(nextRow.querySelectorAll('input.vin')).some(input=>input.className===af.className)){
+    /* Не отсоединяем редактируемое поле: это сохраняет выделение и незавершённый ввод type=number. */
+    const replaceSiblings=(parent,nextParent,keep,nextKeep)=>{
+      for(const child of Array.from(parent.childNodes))if(child!==keep)child.remove();
+      let before=true;
+      for(const child of Array.from(nextParent.childNodes)){
+        if(child===nextKeep){before=false;continue}
+        parent.insertBefore(child,before?keep:null);
       }
-      break;
-    }
+    };
+    tile.className=nextTile.className;
+    replaceSiblings(tile,nextTile,row,nextRow);
+    replaceSiblings(T,template.content,tile,nextTile);
+  }else{
+    T.replaceChildren(template.content);
   }
 }
 /* Скан I2C-шины по полям формы (шина/SDA/SCL): POST /api/i2c/scan.
