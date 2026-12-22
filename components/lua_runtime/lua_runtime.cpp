@@ -1025,9 +1025,9 @@ static bool rgb_parse_hex(const char *s, uint8_t *r, uint8_t *g, uint8_t *b) {
 
 /* rgb_setup{...} — настройка вывода RGB-светодиода.
    mode='pwm'  : r=, g=, b= — пины каналов; invert=true — общий анод
-   mode='ws2812': pin= — пин данных; count= — число светодиодов (1..64)
+   mode='ws2812': pin= — пин данных; count= — число светодиодов (1..512)
    общие: gamma=true|false, brightness=0..100, color={r,g,b}|'#rrggbb',
-          effect='none|blink|breathe|rainbow|chase', period=мс, power=true|false */
+          effect=имя, period=мс, power=true|false */
 static int l_rgb_setup(lua_State *L) {
     if (!lua_istable(L, 1))
         return luaL_error(L, "rgb_setup: ожидается таблица {mode=..., ...}");
@@ -1182,7 +1182,7 @@ static int l_rgb_setup(lua_State *L) {
         lua_pop(L, 1);
         esp_err_t ee = rgb_led_set_effect(fx, (uint32_t)period);
         if (ee == ESP_ERR_INVALID_ARG)
-            return luaL_error(L, "rgb_setup: effect='%s' — нет такого (none|blink|breathe|rainbow|chase)", fx);
+            return luaL_error(L, "rgb_setup: неизвестный effect='%s'", fx);
         if (ee != ESP_OK) return luaL_error(L, "rgb_setup: effect: %s", esp_err_to_name(ee));
     } else {
         lua_pop(L, 1);
@@ -1243,15 +1243,109 @@ static int l_rgb_hex(lua_State *L) {
     return 1;
 }
 
-/* rgb_effect(name, ms): 'none'|'blink'|'breathe'|'rainbow'|'chase' — зацикленные
-   эффекты (ms = период); 'fadein'|'fadeout' — одноразовое плавное включение/
-   выключение яркости за ms (fadein включает вывод, fadeout в конце гасит) */
+/* rgb_effect(name, ms|{period=, duration=, frequency=, ...}) */
 static int l_rgb_effect(lua_State *L) {
     const char *name = luaL_checkstring(L, 1);
-    lua_Integer period = luaL_optinteger(L, 2, 0);
-    esp_err_t e = rgb_led_set_effect(name, (uint32_t)period);
+    RgbLedEffectOptions options = {};
+    if (lua_istable(L, 2)) {
+        lua_pushnil(L);
+        while (lua_next(L, 2)) {
+            const char *key = lua_type(L, -2) == LUA_TSTRING ? lua_tostring(L, -2) : nullptr;
+            if (!key || (strcmp(key, "period") && strcmp(key, "duration") &&
+                         strcmp(key, "frequency") && strcmp(key, "brightness") &&
+                         strcmp(key, "gamma") && strcmp(key, "power") &&
+                         strcmp(key, "color") && strcmp(key, "steps") && strcmp(key, "reverse")))
+                return luaL_error(L, "rgb_effect: неизвестный параметр '%s'", key ? key : "?");
+            lua_pop(L, 1);
+        }
+        int time_fields = 0;
+        const char *time_keys[] = {"period", "duration"};
+        for (const char *key : time_keys) {
+            lua_getfield(L, 2, key);
+            if (!lua_isnil(L, -1)) {
+                lua_Integer value = luaL_checkinteger(L, -1);
+                if (value < 1 || (uint64_t)value > UINT32_MAX)
+                    return luaL_error(L, "rgb_effect: %s должен быть от 1 до 4294967295 мс", key);
+                options.period_ms = (uint32_t)value;
+                ++time_fields;
+            }
+            lua_pop(L, 1);
+        }
+        lua_getfield(L, 2, "frequency");
+        if (!lua_isnil(L, -1)) {
+            double hz = luaL_checknumber(L, -1);
+            if (!std::isfinite(hz) || hz < 1000.0 / UINT32_MAX || hz > 1000.0)
+                return luaL_error(L, "rgb_effect: frequency вне диапазона");
+            options.period_ms = (uint32_t)(1000.0 / hz + 0.5);
+            ++time_fields;
+        }
+        lua_pop(L, 1);
+        if (time_fields > 1)
+            return luaL_error(L, "rgb_effect: укажите только один из period, duration и frequency");
+        lua_getfield(L, 2, "brightness");
+        if (!lua_isnil(L, -1)) {
+            double value = luaL_checknumber(L, -1);
+            if (!std::isfinite(value) || value < 0 || value > 100)
+                return luaL_error(L, "rgb_effect: brightness должен быть от 0 до 100");
+            options.has_brightness = true;
+            options.brightness = (float)value;
+        }
+        lua_pop(L, 1);
+        lua_getfield(L, 2, "gamma");
+        if (!lua_isnil(L, -1)) {
+            luaL_checktype(L, -1, LUA_TBOOLEAN);
+            options.has_gamma = true;
+            options.gamma = lua_toboolean(L, -1) != 0;
+        }
+        lua_pop(L, 1);
+        lua_getfield(L, 2, "power");
+        if (!lua_isnil(L, -1)) {
+            luaL_checktype(L, -1, LUA_TBOOLEAN);
+            options.has_power = true;
+            options.power = lua_toboolean(L, -1) != 0;
+        }
+        lua_pop(L, 1);
+        lua_getfield(L, 2, "reverse");
+        if (!lua_isnil(L, -1)) {
+            luaL_checktype(L, -1, LUA_TBOOLEAN);
+            options.reverse = lua_toboolean(L, -1) != 0;
+        }
+        lua_pop(L, 1);
+        lua_getfield(L, 2, "steps");
+        if (!lua_isnil(L, -1)) {
+            lua_Integer value = luaL_checkinteger(L, -1);
+            if (value < 1 || value > RGB_LED_MAX_COUNT)
+                return luaL_error(L, "rgb_effect: steps должен быть от 1 до %d", RGB_LED_MAX_COUNT);
+            options.steps = (int)value;
+        }
+        lua_pop(L, 1);
+        lua_getfield(L, 2, "color");
+        if (!lua_isnil(L, -1)) {
+            options.has_color = true;
+            if (lua_type(L, -1) == LUA_TSTRING) {
+                if (!rgb_parse_hex(lua_tostring(L, -1), &options.r, &options.g, &options.b))
+                    return luaL_error(L, "rgb_effect: color должен быть '#rrggbb' или '#rgb'");
+            } else if (lua_istable(L, -1)) {
+                uint8_t *channels[] = {&options.r, &options.g, &options.b};
+                for (int i = 0; i < 3; ++i) {
+                    lua_geti(L, -1, i + 1);
+                    lua_Integer value = luaL_checkinteger(L, -1);
+                    if (value < 0 || value > 255)
+                        return luaL_error(L, "rgb_effect: компоненты color должны быть от 0 до 255");
+                    *channels[i] = (uint8_t)value;
+                    lua_pop(L, 1);
+                }
+            } else {
+                return luaL_error(L, "rgb_effect: color должен быть строкой или таблицей {r,g,b}");
+            }
+        }
+        lua_pop(L, 1);
+    } else {
+        options.period_ms = (uint32_t)luaL_optinteger(L, 2, 0);
+    }
+    esp_err_t e = rgb_led_set_effect_options(name, &options);
     if (e == ESP_ERR_INVALID_ARG)
-        return luaL_error(L, "rgb_effect: '%s' — нет такого эффекта (none|blink|breathe|rainbow|chase)", name);
+        return luaL_error(L, "rgb_effect: неверный эффект или параметры '%s'", name);
     if (e != ESP_OK) return rgb_err_none(L, "rgb_effect");
     lua_pushboolean(L, 1);
     return 1;

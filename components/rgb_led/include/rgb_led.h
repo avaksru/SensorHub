@@ -50,8 +50,21 @@ typedef struct {
     uint8_t  r, g, b;
     float    brightness;        /* 0..100 % */
     uint32_t period_ms;
+    uint32_t effect_seq;
+    int      effect_steps;
+    bool     effect_reverse;
     char     effect[RGB_LED_EFFECT_BUFSZ];
 } RgbLedState;
+
+typedef struct {
+    uint32_t period_ms;
+    bool has_brightness, has_gamma, has_power, has_color;
+    float brightness;
+    bool gamma, power;
+    uint8_t r, g, b;
+    int steps;                  /* 0: автоматически */
+    bool reverse;
+} RgbLedEffectOptions;
 
 esp_err_t rgb_led_setup(const RgbLedCfg *cfg);
 void      rgb_led_teardown(void);
@@ -59,6 +72,7 @@ esp_err_t rgb_led_set_color(int led, uint8_t r, uint8_t g, uint8_t b);
 esp_err_t rgb_led_set_brightness(float percent);
 esp_err_t rgb_led_set_hsv(float hue, float sat, float val);
 esp_err_t rgb_led_set_effect(const char *name, uint32_t period_ms);
+esp_err_t rgb_led_set_effect_options(const char *name, const RgbLedEffectOptions *options);
 esp_err_t rgb_led_set_power(bool on);
 esp_err_t rgb_led_set_gamma(bool gamma);
 void      rgb_led_get_state(RgbLedState *st);

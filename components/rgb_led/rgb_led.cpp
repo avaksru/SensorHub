@@ -11,11 +11,12 @@
    заменяют её на каждом кадре. blink — мигание базовым цветом; breathe —
    синус-модуляция яркости; rainbow — бегущий цвет по кругу оттенков для
    каждого светодиода; chase — бегущий огонёк базового цвета с хвостом;
-   fadein/fadeout — одноразовые плавные переходы яркости за period_ms
-   (smoothstep, по завершении эффект автоматически снимается).
+   fadein/fadeout — одноразовые плавные переходы яркости за period_ms;
+   fadeout гасит последний показанный кадр, по завершении эффект снимается.
    Яркость (0..100) и гамма-коррекция 2.2 применяются на каждом кадре;
    инверсия («общий анод») — только для режима pwm. */
 #include "rgb_led.h"
+#include "rgb_led_effects.h"
 #include "ledc_shared.h"
 
 #include <cmath>
@@ -27,6 +28,7 @@
 
 #include "esp_err.h"
 #include "esp_log.h"
+#include "esp_random.h"
 #include "esp_timer.h"
 #include "driver/gpio.h"
 #include "driver/ledc.h"
@@ -90,13 +92,17 @@ static int      s_fx_pal_n = 0;
 static std::atomic<bool> s_fx_requested{false};      /* движок просит следующий кадр */
 
 /* --- Состояние (Lua API <-> движок, под s_st_mtx) --- */
-struct LedRgb { uint8_t r, g, b; };
+typedef RgbEffectPixel LedRgb;
 
 static RgbLedState default_state(void);
 
 static std::mutex s_st_mtx;
 static RgbLedState s_st = default_state();
+static uint32_t s_effect_seq = 0;
 static LedRgb s_base[RGB_LED_MAX_COUNT];  /* базовая картинка: цвета светодиодов */
+static LedRgb s_output[RGB_LED_MAX_COUNT];
+static LedRgb s_fade_snapshot[RGB_LED_MAX_COUNT];
+static bool s_output_valid = false;
 
 static RgbLedState default_state(void) {
     RgbLedState st = {};
@@ -424,6 +430,24 @@ static void render(RgbLedState &st) {
         memcpy(base, s_base, (size_t)n * sizeof(LedRgb));
     }
 
+    const RgbBuiltinEffect builtin = rgb_builtin_effect(st.effect);
+    static LedRgb builtin_frame[RGB_LED_MAX_COUNT];
+    static uint32_t builtin_seq = 0;
+    static uint32_t builtin_seed = 0;
+    static int64_t builtin_start_us = 0;
+    bool builtin_done = false;
+    if (builtin != RGB_BUILTIN_NONE) {
+        const int64_t now = esp_timer_get_time();
+        if (builtin_seq != st.effect_seq) {
+            builtin_seq = st.effect_seq;
+            builtin_start_us = now;
+            if (builtin == RGB_BUILTIN_RAINBOW_WAVES) builtin_seed = esp_random();
+        }
+        builtin_done = rgb_builtin_render(builtin, (uint64_t)((now - builtin_start_us) / 1000),
+                                         st.period_ms, st.cols, st.rows, st.effect_steps,
+                                         st.effect_reverse, base, builtin_frame, builtin_seed);
+    }
+
     float br = st.power ? st.brightness : 0.0f;
     if (br > 100.0f) br = 100.0f;
     if (br < 0.0f) br = 0.0f;
@@ -441,14 +465,23 @@ static void render(RgbLedState &st) {
     const float phase = fx_on ? ((float)(t_ms % period) / (float)period) : 0.0f;
 
     /* Одноразовый переход яркости fadein/fadeout: period_ms здесь — длительность. */
-    const bool is_fade = !strcmp(st.effect, "fadein") || !strcmp(st.effect, "fadeout");
+    const bool is_fadeout = !strcmp(st.effect, "fadeout");
+    const bool is_fade = !strcmp(st.effect, "fadein") || is_fadeout;
     float fade_k = 0.0f;
     float p_now = 0.0f;
+    uint64_t fade_elapsed_ms = 0;
+    if (!is_fade) s_fx_armed = false;
     if (is_fade) {
         /* армирование: смена имени эффекта или периода запускает переход заново */
         if (!s_fx_armed || strcmp(s_fx_last, st.effect) != 0 || s_fx_last_period != period) {
             s_fx_t0_us = esp_timer_get_time();
-            s_fx_from = s_cur_level;
+            s_fx_from = st.power ? s_cur_level : 0.0f;
+            if (is_fadeout) {
+                if (s_output_valid && st.power)
+                    memcpy(s_fade_snapshot, s_output, (size_t)n * sizeof(LedRgb));
+                else
+                    memset(s_fade_snapshot, 0, (size_t)n * sizeof(LedRgb));
+            }
             float target = st.brightness;
             if (target > 100.0f) target = 100.0f;
             if (target < 0.0f) target = 0.0f;
@@ -463,17 +496,28 @@ static void render(RgbLedState &st) {
                 st.power = true;
             }
         }
-        p_now = (float)((esp_timer_get_time() - s_fx_t0_us) / 1000) / (float)period;
+        fade_elapsed_ms = (uint64_t)((esp_timer_get_time() - s_fx_t0_us) / 1000);
+        p_now = (float)fade_elapsed_ms / (float)period;
         if (p_now < 0.0f) p_now = 0.0f;
         if (p_now > 1.0f) p_now = 1.0f;
+        if (is_fadeout && !st.power) p_now = 1.0f;
         const float ease = p_now * p_now * (3.0f - 2.0f * p_now);  /* smoothstep */
         fade_k = s_fx_from + (s_fx_to - s_fx_from) * ease;
     }
 
-    static LedRgb out[RGB_LED_MAX_COUNT];   /* используется только движком */
+    LedRgb *out = s_output;
+    if (is_fadeout) {
+        rgb_fade_out_frame(s_fade_snapshot, out, n, fade_elapsed_ms, period);
+        if (!st.power) memset(out, 0, (size_t)n * sizeof(LedRgb));
+    }
     float k_out = 0.0f;
+    bool any_lit = false;
     for (int i = 0; i < n; i++) {
-        LedRgb c = is_fx ? fxb[i] : base[i];
+        if (is_fadeout) {
+            any_lit = any_lit || out[i].r || out[i].g || out[i].b;
+            continue;
+        }
+        LedRgb c = is_fx ? fxb[i] : builtin != RGB_BUILTIN_NONE ? builtin_frame[i] : base[i];
         float f = 1.0f;
         if (fx_on) {
             const char *fx = st.effect;
@@ -498,8 +542,22 @@ static void render(RgbLedState &st) {
         out[i].r = (uint8_t)((float)c.r * k + 0.5f);
         out[i].g = (uint8_t)((float)c.g * k + 0.5f);
         out[i].b = (uint8_t)((float)c.b * k + 0.5f);
+        any_lit = any_lit || out[i].r || out[i].g || out[i].b;
     }
-    s_cur_level = k_out;
+    s_cur_level = any_lit ? (is_fadeout ? fade_k : k_out) : 0.0f;
+
+    if (builtin_done) {
+        std::lock_guard<std::mutex> l(s_st_mtx);
+        if (s_st.effect_seq == st.effect_seq) {
+            if (builtin == RGB_BUILTIN_SUNRISE || builtin == RGB_BUILTIN_STAIRS_ON)
+                memcpy(s_base, builtin_frame, (size_t)n * sizeof(LedRgb));
+            snprintf(s_st.effect, sizeof(s_st.effect), "none");
+            if (builtin == RGB_BUILTIN_SUNSET || builtin == RGB_BUILTIN_STAIRS_OFF) {
+                s_st.power = false;
+                s_cur_level = 0.0f;
+            }
+        }
+    }
 
     /* переход завершён: снять эффект; fadeout окончательно гасит вывод */
     if (is_fade && p_now >= 1.0f) {
@@ -507,8 +565,10 @@ static void render(RgbLedState &st) {
         s_fx_last[0] = '\0';
         s_cur_level = s_fx_to;
         std::lock_guard<std::mutex> l(s_st_mtx);
-        snprintf(s_st.effect, sizeof(s_st.effect), "none");
-        if (!strcmp(st.effect, "fadeout")) s_st.power = false;
+        if (s_st.effect_seq == st.effect_seq) {
+            snprintf(s_st.effect, sizeof(s_st.effect), "none");
+            if (is_fadeout) s_st.power = false;
+        }
     }
 
     if (ws) {
@@ -536,6 +596,7 @@ static void render(RgbLedState &st) {
                 return;
         }
     }
+    s_output_valid = true;
 }
 
 /* --- Задача-движок: очередь SETUP/TEARDOWN + перерисовка --- */
@@ -565,6 +626,9 @@ static void engine_task(void *) {
         while (xQueueReceive(s_cmd_q, &c, 0) == pdPASS) {
             if (c.type == CMD_SETUP) {
                 hw_teardown();                 /* перестраиваем начисто */
+                s_output_valid = false;
+                s_cur_level = 0.0f;
+                s_fx_armed = false;
                 c.rc = hw_setup(c.cfg);
                 if (c.rc == ESP_OK) {
                     std::lock_guard<std::mutex> l(s_st_mtx);
@@ -590,13 +654,16 @@ static void engine_task(void *) {
                     s_flipy = c.cfg.flipy;
                     /* темп отрисовки: не быстрее ~1.3 x времени передачи кадра */
                     const int64_t tx_us =
-                        (int64_t)((c.cfg.mode == RGB_LED_MODE_WS2812) ? c.cfg.count : 1) * 24 * 1300;
+                        (int64_t)((c.cfg.mode == RGB_LED_MODE_WS2812) ? c.cfg.count : 1) * 24 * 13 / 10;
                     s_min_frame_us = tx_us + 3000 > 10000 ? tx_us + 3000 : 10000;
                 }
                 { std::lock_guard<std::mutex> l(s_rc_mtx); s_cmd_rc = c.rc; }
                 if (c.done) xEventGroupSetBits(c.done, 1);
             } else {
                 hw_teardown();
+                s_output_valid = false;
+                s_cur_level = 0.0f;
+                s_fx_armed = false;
                 {
                     std::lock_guard<std::mutex> l(s_st_mtx);
                     s_st = default_state();
@@ -742,35 +809,41 @@ esp_err_t rgb_led_set_hsv(float hue, float sat, float val) {
     return rgb_led_set_color(-1, r, g, b);
 }
 
+esp_err_t rgb_led_set_effect_options(const char *name, const RgbLedEffectOptions *options) {
+    if (!name || !*name || !options) return ESP_ERR_INVALID_ARG;
+    const bool lua_fx = strncmp(name, "fx:", 3) == 0;
+    bool known = rgb_builtin_effect(name) != RGB_BUILTIN_NONE;
+    for (const char *fx : FX_NAMES) if (!strcmp(name, fx)) known = true;
+    if ((lua_fx && (!name[3] || strlen(name) >= RGB_LED_EFFECT_BUFSZ)) ||
+        (!lua_fx && !known) || options->steps < 0 ||
+        (options->has_brightness && (!std::isfinite(options->brightness) ||
+                                     options->brightness < 0 || options->brightness > 100)))
+        return ESP_ERR_INVALID_ARG;
+    {
+        std::lock_guard<std::mutex> l(s_st_mtx);
+        if (s_st.mode == RGB_LED_MODE_NONE) return ESP_ERR_INVALID_STATE;
+        if (options->steps > s_st.count) return ESP_ERR_INVALID_ARG;
+        snprintf(s_st.effect, sizeof(s_st.effect), "%s", name);
+        s_st.period_ms = options->period_ms;
+        s_st.effect_steps = options->steps;
+        s_st.effect_reverse = options->reverse;
+        s_st.effect_seq = ++s_effect_seq;
+        if (options->has_brightness) s_st.brightness = options->brightness;
+        if (options->has_gamma) s_st.gamma = options->gamma;
+        if (options->has_power) s_st.power = options->power;
+        else if (rgb_builtin_effect(name) != RGB_BUILTIN_NONE) s_st.power = true;
+        if (options->has_color)
+            for (int i = 0; i < s_st.count; ++i) s_base[i] = {options->r, options->g, options->b};
+    }
+    if (lua_fx) rgb_led_fx_frame_reset();
+    notify_engine();
+    return ESP_OK;
+}
+
 esp_err_t rgb_led_set_effect(const char *name, uint32_t period_ms) {
-    if (!name || !*name) return ESP_ERR_INVALID_ARG;
-    /* lua-эффект из каталога /littlefs/effects: имя вида 'fx:fire' */
-    if (name[0] == 'f' && name[1] == 'x' && name[2] == ':') {
-        if (strlen(name + 3) == 0 || strlen(name) >= RGB_LED_EFFECT_BUFSZ)
-            return ESP_ERR_INVALID_ARG;
-        {
-            std::lock_guard<std::mutex> l(s_st_mtx);
-            if (s_st.mode == RGB_LED_MODE_NONE) return ESP_ERR_INVALID_STATE;
-            snprintf(s_st.effect, sizeof(s_st.effect), "%s", name);
-            s_st.period_ms = period_ms;
-        }
-        rgb_led_fx_frame_reset();   /* новый запуск: кадр/heat с нуля */
-        notify_engine();
-        return ESP_OK;
-    }
-    const int nfx = (int)(sizeof(FX_NAMES) / sizeof(FX_NAMES[0]));
-    for (int i = 0; i < nfx; i++) {
-        if (strcmp(name, FX_NAMES[i]) != 0) continue;
-        {
-            std::lock_guard<std::mutex> l(s_st_mtx);
-            if (s_st.mode == RGB_LED_MODE_NONE) return ESP_ERR_INVALID_STATE;
-            snprintf(s_st.effect, sizeof(s_st.effect), "%s", FX_NAMES[i]);
-            s_st.period_ms = period_ms;
-        }
-        notify_engine();
-        return ESP_OK;
-    }
-    return ESP_ERR_INVALID_ARG;
+    RgbLedEffectOptions options = {};
+    options.period_ms = period_ms;
+    return rgb_led_set_effect_options(name, &options);
 }
 
 esp_err_t rgb_led_set_power(bool on) {
