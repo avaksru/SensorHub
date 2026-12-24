@@ -21,4 +21,7 @@ esp_err_t time_sync_apply(const std::string &host = std::string());
 /* Действующий сервер SNTP; пустая строка — SNTP не запущен. */
 std::string time_sync_current_host(void);
 
+/* Хотя бы одна успешная синхронизация SNTP с момента загрузки. */
+bool time_sync_is_synced(void);
+
 #endif

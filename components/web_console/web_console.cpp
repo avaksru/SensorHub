@@ -1,14 +1,18 @@
 #include "web_console.h"
 
 #include <cstdarg>
+#include <cinttypes>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <ctime>
 
 #include "cJSON.h"
 #include "esp_http_server.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/portmacro.h"
+#include "time_sync.h"
 
 static const char *TAG = "web_console";
 
@@ -68,7 +72,7 @@ static size_t sanitize_utf8(const char *in, size_t in_len, char *out, size_t out
 /* Захват лога: esp_log_set_vprintf() перехватывает ВЕСЬ вывод, реально
    уходящий в serial (ESP_LOGx прошедшие фильтр уровня; голые printf()
    минуют esp_log и в буфер не попадают). Предыдущий обработчик вызывается
-   дальше — вывод в UART/USB-JTAG не меняется. В IDF v6
+   дальше для вывода в UART/USB-JTAG. В IDF v6
    (CONFIG_LOG_VERSION=1) хук получает полностью сформированную строку
    одним вызовом; накопление до '\n' оставлено для устойчивости к
    многострочным телам сообщений. */
@@ -126,20 +130,49 @@ static void feed_fragment(const char *s, int n) {
    бел — может вызываться параллельно из разных задач: доступ к состоянию
    только под spinlock; логи внутри хука писать нельзя (рекурсия). */
 static int capture_vprintf(const char *fmt, va_list args) {
+    char format_buf[256];
+    char *allocated_format = nullptr;
+    const char *output_fmt = fmt;
+    const char *p = fmt;
+    if (*p == '\x1b') {
+        const char *end = strchr(p, 'm');
+        if (end) p = end + 1;
+    }
+    bool replace_timestamp = false;
+    if (time_sync_is_synced() && *p && strchr("EIWDV", *p) &&
+        p[1] == ' ' && p[2] == '(' &&
+        strncmp(p + 3, "%" PRIu32 ")", sizeof("%" PRIu32 ")") - 1) == 0) {
+        const char *timestamp = p + 3;
+        time_t now = time(nullptr);
+        struct tm local;
+        if (localtime_r(&now, &local)) {
+            size_t size = strlen(fmt) + 9;
+            char *out = size <= sizeof(format_buf) ? format_buf : (allocated_format = (char *)malloc(size));
+            if (out) {
+                snprintf(out, size, "%.*s%02d:%02d:%02d%s",
+                         (int)(timestamp - fmt), fmt, local.tm_hour, local.tm_min, local.tm_sec,
+                         timestamp + sizeof("%" PRIu32) - 1);
+                output_fmt = out;
+                replace_timestamp = true;
+            }
+        }
+    }
+    va_list output_args;
+    va_copy(output_args, args);
+    if (replace_timestamp) (void)va_arg(output_args, uint32_t);
     char tmp[WC_LINE_MAX];
     va_list a;
-    va_copy(a, args);
-    int n = vsnprintf(tmp, sizeof(tmp), fmt, a);
+    va_copy(a, output_args);
+    int n = vsnprintf(tmp, sizeof(tmp), output_fmt, a);
     va_end(a);
-    if (n > 0) feed_fragment(tmp, n);
+    if (n > 0) feed_fragment(tmp, n < (int)sizeof(tmp) ? n : (int)sizeof(tmp) - 1);
+    int result = n;
     if (s_prev_vprintf) {
-        va_list b;
-        va_copy(b, args);
-        int r = s_prev_vprintf(fmt, b);
-        va_end(b);
-        return r;
+        result = s_prev_vprintf(output_fmt, output_args);
     }
-    return n;
+    va_end(output_args);
+    free(allocated_format);
+    return result;
 }
 
 esp_err_t web_console_init(void) {

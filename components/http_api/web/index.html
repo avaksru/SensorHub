@@ -550,8 +550,9 @@ body.net-off #tiles{opacity:.55}
     <div class="mhd"><h2 id="fh">Добавить датчик</h2><button class="ib" id="sx" title="Закрыть">✕</button></div>
     <div class="f">
       <label class="w">ID<input id="sid" placeholder="temp_room"></label>
-      <label>Драйвер<select id="drv"></select></label>
-      <label>Тип<select id="typ"></select></label>
+      <label>Категория<select id="category"></select></label>
+      <label>Устройство<select id="typ"></select></label>
+      <input id="drv" type="hidden">
       <label id="gpinLbl" style="display:none">Пин GPIO<input id="gpin" type="number" value="4" list="gp"></label>
       <label style="display:none">Шина<input id="bus" value="I2C_0"></label>
       <label style="display:none">Адрес<input id="addr" placeholder="напр. 0x44 (пусто = авто-скан)"><button type="button" class="ib" id="i2cScan" title="Сканировать шину и подставить найденный адрес" style="width:auto;min-height:30px;height:30px;margin-top:6px;font-size:13px;padding:0 10px">🔎 скан</button></label>
@@ -739,10 +740,42 @@ document.addEventListener('click',e=>{
 const GPIO_TYPES={NTC:1,ADC:1,DS18B20:1,PIN:1,GPIO_IN:1};
 /* Отображаемые имена типов в web: в конфигурации внутреннее значение PIN/GPIO_IN не меняется */
 const TYPE_NAME={PIN:'GPIO_out (relay)',GPIO_IN:'GPIO_in (button)',INPUT:'ввод (переменная)',SWITCH:'переключатель (без GPIO)',THERMOSTAT_H:'термостат (гистерезис)',THERMOSTAT_W:'термостат (погодозависимый)',THERMOSTAT_PID:'термостат (PID)'};
-function drvCh(){
-  $('typ').innerHTML=sup.filter(s=>s.backend===$('drv').value).map(s=>'<option value="'+H(s.type)+'">'+H(TYPE_NAME[s.type]||s.type)+'</option>').join('');
+const DEVICE_NAME={ESP_TEMP:'Температура ESP',ADC:'Аналоговый вход (ADC)',PIN:'Цифровой выход (GPIO)',GPIO_IN:'Цифровой вход (GPIO)',INPUT:'Переменная',SWITCH:'Переключатель',THERMOSTAT_H:'Термостат с гистерезисом',THERMOSTAT_W:'Погодозависимый термостат',THERMOSTAT_PID:'PID-термостат',SCRIPT:'Датчик на Lua'};
+const DEVICE_CATEGORIES=[
+  {id:'sensors',name:'Датчики',types:['BME280','AHT20','SHT3x','SHT4x','SCD40','SCD41','JHM1200','DS18B20','NTC','ESP_TEMP']},
+  {id:'io',name:'Входы и выходы',types:['ADC','GPIO_IN','PIN']},
+  {id:'virtual',name:'Виртуальные элементы',types:['INPUT','SWITCH']},
+  {id:'thermostats',name:'Термостаты',types:['THERMOSTAT_H','THERMOSTAT_PID','THERMOSTAT_W']},
+  {id:'scripts',name:'Скрипты',types:['SCRIPT']},
+  {id:'other',name:'Прочее',types:[]}
+];
+function deviceCategory(type){
+  return (DEVICE_CATEGORIES.find(c=>c.types.includes(type))||DEVICE_CATEGORIES[DEVICE_CATEGORIES.length-1]).id;
+}
+function typeCh(){
+  const option=$('typ').selectedOptions[0];
+  $('drv').value=option?option.dataset.backend:'';
   updVis();
   unDef();
+}
+function categoryCh(preferred){
+  let items=sup.filter(s=>deviceCategory(s.type)===$('category').value);
+  if(preferred&&!items.some(s=>s.backend===preferred.backend&&s.type===preferred.type)){
+    items=items.filter(s=>s.type!==preferred.type);
+    items.push(preferred);
+  }
+  $('typ').innerHTML=items.map(s=>'<option value="'+H(s.type)+'" data-backend="'+H(s.backend)+'">'+H(DEVICE_NAME[s.type]||TYPE_NAME[s.type]||s.type)+'</option>').join('');
+  if(preferred){
+    const index=items.findIndex(s=>s.backend===preferred.backend&&s.type===preferred.type);
+    $('typ').selectedIndex=index;
+  }
+  typeCh();
+}
+function setDeviceCategories(preferred){
+  const categories=DEVICE_CATEGORIES.filter(c=>sup.some(s=>deviceCategory(s.type)===c.id)||(preferred&&deviceCategory(preferred.type)===c.id));
+  $('category').innerHTML=categories.map(c=>'<option value="'+H(c.id)+'">'+H(c.name)+'</option>').join('');
+  if(preferred)$('category').value=deviceCategory(preferred.type);
+  categoryCh(preferred);
 }
 /* Видимость полей формы: I2C-шина / пин GPIO / NTC-параметры / скрипт */
 function updVis(){
@@ -883,12 +916,11 @@ function addrFmt(v){
   const n=addrNum(v);
   return '0x'+(Number.isFinite(n)?n:0).toString(16).toUpperCase().padStart(2,'0');
 }
-$('drv').onchange=drvCh;
-$('typ').onchange=()=>{updVis();unDef()};
+$('category').onchange=()=>categoryCh();
+$('typ').onchange=typeCh;
 async function bootSensors(){
   sup=await api('/api/sensors/supported')||[];
-  $('drv').innerHTML=[...new Set(sup.map(s=>s.backend))].map(b=>'<option>'+H(b)+'</option>').join('');
-  drvCh();
+  setDeviceCategories();
   cfg=await api('/api/config')||{sensors:[]};
   render();
 }
@@ -1071,6 +1103,7 @@ $('i2cScan').onclick=()=>i2cScanDo();
 async function formSensor(){
   const id=$('sid').value.trim();
   if(!id){toast('⚠ Укажите ID датчика');return null}
+  if(!$('drv').value||!$('typ').value){toast('⚠ Выберите устройство');return null}
   /* I2C-датчик с пустым Адресом: запускаем скан шины (шина/SDA/SCL — из полей формы) */
   const drvV=$('drv').value,typV=$('typ').value;
   const isI2c=drvV!=='builtin'&&drvV!=='lua'&&drvV!=='virtual'&&!GPIO_TYPES[typV];
@@ -1234,9 +1267,7 @@ $('add').onclick=async()=>{
 function startEdit(i){
   const s=cfg.sensors[i];if(!s)return;
   editI=i;
-  $('drv').value=s.driver;drvCh();
-  $('typ').value=s.type;
-  updVis();
+  setDeviceCategories({backend:s.driver,type:s.type});
   $('sid').value=s.id;
   $('bus').value=s.bus||'I2C_0';
   $('addr').value=addrFmt(s.i2c_addr);   /* "0x44" из строки/числа — без двойного префикса "0x0x.." */
@@ -1309,7 +1340,7 @@ function cancelForm(){if(editI>=0)exitEdit();closeForm()}
 $('ecancel').onclick=cancelForm;
 $('sx').onclick=cancelForm;
 /* новый датчик: ID/адрес пустые, «Сохранять состояние» — по умолчанию включён, Discovery HOMEd — выключен */
-$('sopen').onclick=()=>{if(editI>=0)exitEdit();$('sid').value='';$('addr').value='';$('prst').checked=true;$('homed').checked=false;$('vmin').value=-100000;$('vmax').value=100000;$('vstep').value=1;$('thTgt').value=22;$('thHyst').value=1;$('thSens').value='';$('thAct').value='';$('pidSet').value=22;$('pidKp').value=10;$('pidKi').value=0.02;$('pidKd').value=8;$('pidMin').value=0;$('pidMax').value=100;$('pidDir').value='0';$('pidMode').value='0';$('pidTuner').checked=false;$('pidTunerType').value='0';$('pidSens').value='';$('pidAct').value='';updVis();openForm();$('sid').focus()};
+$('sopen').onclick=()=>{if(editI>=0)exitEdit();const selected=sup.find(s=>s.backend===$('drv').value&&s.type===$('typ').value)||sup.find(s=>s.type===$('typ').value);setDeviceCategories(selected);$('sid').value='';$('addr').value='';$('prst').checked=true;$('homed').checked=false;$('vmin').value=-100000;$('vmax').value=100000;$('vstep').value=1;$('thTgt').value=22;$('thHyst').value=1;$('thSens').value='';$('thAct').value='';$('pidSet').value=22;$('pidKp').value=10;$('pidKi').value=0.02;$('pidKd').value=8;$('pidMin').value=0;$('pidMax').value=100;$('pidDir').value='0';$('pidMode').value='0';$('pidTuner').checked=false;$('pidTunerType').value='0';$('pidSens').value='';$('pidAct').value='';updVis();openForm();$('sid').focus()};
 $('smodal').onclick=e=>{if(e.target===$('smodal'))cancelForm()};
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&$('smodal').classList.contains('on'))cancelForm()});
 /* удаление карточки: POST /api/config сразу (двойной клик — подтверждение, как у скриптов) */
@@ -2579,14 +2610,35 @@ $('aimport').onclick=async()=>{
 /* --- serial console → консоль браузера (DevTools): WebSocket /api/log/ws.
        httpd однопоточный, поэтому браузер сам опрашивает пустыми кадрами
        каждые 250 мс — на каждый кадр приходят недостающие строки. --- */
+let logClock=null,logClockReq=null;
+function refreshLogClock(){
+  if(logClockReq)return logClockReq;
+  logClockReq=api('/api/time',{cache:'no-store'}).then(t=>{
+    const m=t&&t.synced&&typeof t.local==='string'&&/^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})$/.exec(t.local);
+    const uptimeMs=t&&Number(t.uptime_s)*1000;
+    if(!m||!Number.isFinite(uptimeMs)||uptimeMs<0){logClock=null;return}
+    logClock={localMs:Date.UTC(Number(m[1]),Number(m[2])-1,Number(m[3]),Number(m[4]),Number(m[5]),Number(m[6])),uptimeMs};
+  }).finally(()=>{logClockReq=null});
+  return logClockReq;
+}
+function logTime(ms){
+  if(!logClock)return String(ms);
+  const uptimeMs=logClock.uptimeMs;
+  const logUptime=Number(ms)+Math.round((uptimeMs-Number(ms))/4294967296)*4294967296;
+  const d=new Date(logClock.localMs+logUptime-uptimeMs);
+  const pad=n=>String(n).padStart(2,'0');
+  return pad(d.getUTCHours())+':'+pad(d.getUTCMinutes())+':'+pad(d.getUTCSeconds());
+}
 function logLine(s){
-  const m=/^([EIWDV]) \((\d+)\) ([^:]+): ?([\s\S]*)$/.exec(s);
+  const m=/^([EIWDV]) \((\d+|\d{2}:\d{2}:\d{2})\) ([^:]+): ?([\s\S]*)$/.exec(s);
   if(!m)return console.log(s);
   const cls={E:console.error,W:console.warn,D:console.debug,V:console.debug}[m[1]]||console.log;
+  const ts=m[2].includes(':')?m[2]:logTime(m[2]);
+  const tsStyle='color:#7c9c62;font:600 10px/15px ui-monospace,Menlo,Consolas,monospace';
   const st='display:inline-block;margin-right:6px;padding:0 5px;border-radius:4px;background:#39415a;color:#cfe3ff;font:600 10px/15px ui-monospace,Menlo,Consolas,monospace';
-  cls(`%c${m[3]}%c ${m[4]||' '}`,st,'');
+  cls('%c%s%c %c%s%c %s',tsStyle,ts,'',st,m[3],'',m[4]||' ');
 }
-let lw=null,lwT=null,lwR=null;
+let lw=null,lwT=null,lwR=null,lwCT=null;
 function lwOpen(){
   if(document.hidden)return;
   if(lw&&(lw.readyState===0||lw.readyState===1))return;
@@ -2599,14 +2651,22 @@ function lwOpen(){
   ws.onopen=()=>{
     if(lw!==ws)return;
     console.info('%c[serial] поток serial-лога подключен','color:#7c9c62;font-weight:600');
+    refreshLogClock();
+    clearInterval(lwCT);
+    lwCT=setInterval(refreshLogClock,60000);
     clearInterval(lwT);
     lwT=setInterval(()=>{if(lw===ws&&ws.readyState===1)ws.send('1')},1000);
   };
-  ws.onmessage=e=>{if(lw!==ws)return;(e.data||'').split('\n').forEach(l=>{if(!l)return;l[0]==='!'?console.warn(l):logLine(l)})};
+  ws.onmessage=async e=>{
+    if(lw!==ws)return;
+    if(logClockReq)await logClockReq;
+    if(lw!==ws)return;
+    (e.data||'').split('\n').forEach(l=>{if(!l)return;l[0]==='!'?console.warn(l):logLine(l)});
+  };
   ws.onclose=()=>{
     if(lw!==ws)return;
     lw=null;
-    clearInterval(lwT);lwT=null;
+    clearInterval(lwT);lwT=null;clearInterval(lwCT);lwCT=null;
     if(!document.hidden&&!lwR)lwR=setTimeout(lwOpen,netOff?10000:2000);   /* пока контроллер недоступен — реже долбиться сокетом */
   };
   ws.onerror=()=>{if(lw===ws)ws.close()};
@@ -2617,6 +2677,7 @@ document.addEventListener('visibilitychange',()=>{
   if(document.hidden){
     clearTimeout(lwR);lwR=null;
     clearInterval(lwT);lwT=null;
+    clearInterval(lwCT);lwCT=null;
     const ws=lw;lw=null;
     try{ws&&ws.close()}catch(_) {}
   }else{

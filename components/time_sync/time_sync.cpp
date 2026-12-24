@@ -14,6 +14,7 @@
 #include "esp_netif.h"
 #include "esp_netif_sntp.h"
 
+#include <atomic>
 #include <cstdio>
 #include <string>
 
@@ -21,6 +22,7 @@ static const char *TAG = "time_sync";
 
 static bool s_started = false;   /* SNTP инициализирован */
 static std::string s_host;       /* сервер, с которым SNTP запущен */
+static std::atomic<bool> s_synced{false};
 
 /* LWIP хранит в sntp_setservername() только УКАЗАТЕЛЬ на имя сервера
    (sntp_servers[idx].name) и разрешает его через DNS при КАЖДОМ запросе (dns_gethostbyname),
@@ -31,9 +33,14 @@ static char s_server_name[65];
 
 static void sntp_on_sync(struct timeval *tv) {
     (void)tv;
+    s_synced.store(true);
     /* вызывается на каждую синхронизацию: первая сразу после подключения,
        далее периодические (CONFIG_LWIP_SNTP_UPDATE_DELAY) */
     ESP_LOGI(TAG, "Время синхронизировано (SNTP %s)", s_host.c_str());
+}
+
+bool time_sync_is_synced(void) {
+    return s_synced.load();
 }
 
 /* (Пере)конфигурация SNTP с конкретным сервером: копия имени в s_server_name
