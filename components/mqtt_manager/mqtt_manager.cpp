@@ -49,6 +49,13 @@ const std::string &mqtt_manager_effective_client_id(void) {
 static void watchdog_start(void);
 static void mqtt_start_client(void);
 
+static void clear_connection_status(void) {
+    portENTER_CRITICAL(&s_connection_mux);
+    s_connected = false;
+    s_connected_since_us = 0;
+    portEXIT_CRITICAL(&s_connection_mux);
+}
+
 static void event_handler(void *, esp_event_base_t, int32_t event_id, void *event_data) {
     auto *event = (esp_mqtt_event_handle_t)event_data;
     switch (event_id) {
@@ -69,10 +76,7 @@ static void event_handler(void *, esp_event_base_t, int32_t event_id, void *even
             }
             break;
         case MQTT_EVENT_DISCONNECTED:
-            portENTER_CRITICAL(&s_connection_mux);
-            s_connected = false;
-            s_connected_since_us = 0;
-            portEXIT_CRITICAL(&s_connection_mux);
+            clear_connection_status();
             s_last_transition_us = esp_timer_get_time();
             ESP_LOGW(TAG, "MQTT disconnected");
             break;
@@ -123,10 +127,16 @@ static void net_up_now(void) {
 static void net_down_now(void) {
     s_net_up = false;
     s_last_transition_us = esp_timer_get_time();
+    clear_connection_status();
     if (s_client && s_started) {
         s_started = false;
-        esp_mqtt_client_stop(s_client);    /* ESP_ERR_INVALID_STATE допустим, если уже остановлен */
-        ESP_LOGW(TAG, "Wi-Fi отключён — MQTT остановлен до появления сети");
+        esp_err_t err = esp_mqtt_client_stop(s_client);
+        /* An in-flight CONNECTED event can run while the client is stopping. */
+        clear_connection_status();
+        if (err == ESP_OK)
+            ESP_LOGW(TAG, "Wi-Fi отключён — MQTT остановлен до появления сети");
+        else
+            ESP_LOGE(TAG, "failed to stop MQTT client after Wi-Fi disconnect: %s", esp_err_to_name(err));
     }
     strcpy(s_reason, "нет сети Wi-Fi");
 }
@@ -230,10 +240,7 @@ esp_err_t mqtt_manager_apply(const MqttConfig &cfg) {
     s_cfg = cfg;
     /* Client ID всегда = MAC устройства (то, что пришло из web-интерфейса, игнорируем) */
     s_cfg.client_id = mqtt_manager_effective_client_id();
-    portENTER_CRITICAL(&s_connection_mux);
-    s_connected = false;
-    s_connected_since_us = 0;
-    portEXIT_CRITICAL(&s_connection_mux);
+    clear_connection_status();
     s_started = false;
     s_reason[0] = '\0';
     if (!s_net_up) strcpy(s_reason, "нет сети Wi-Fi");

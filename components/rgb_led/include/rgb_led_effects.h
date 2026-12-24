@@ -21,6 +21,7 @@ enum RgbBuiltinEffect {
     RGB_BUILTIN_RIPPLE,
     RGB_BUILTIN_WAVE_2D,
     RGB_BUILTIN_RAINBOW_WAVES,
+    RGB_BUILTIN_AURORA_WARM,
 };
 
 RgbBuiltinEffect rgb_builtin_effect(const char *name);

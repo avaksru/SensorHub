@@ -76,6 +76,33 @@ extern "C" int test_effects() {
     if (!changed) return 13;
     rgb_builtin_render(RGB_BUILTIN_AURORA, 8000, 8000, 4, 2, 0, false, base, out);
     for (int i = 0; i < 8; ++i) if (!same(out[i], saved[i])) return 14;
+    RgbEffectPixel aurora_base[64] = {}, aurora_frame[64];
+    bool saw_emerald = false, saw_purple = false;
+    for (int t = 0; t < 8000; t += 250) {
+        rgb_builtin_render(RGB_BUILTIN_AURORA, t, 8000, 8, 8, 0, false,
+                           aurora_base, aurora_frame);
+        for (int i = 0; i < 64; ++i) {
+            const RgbEffectPixel c = aurora_frame[i];
+            saw_emerald |= c.g >= 120 && c.g > c.r * 2 && c.g > c.b;
+            saw_purple |= c.r >= 100 && c.b >= 160 && c.g < 30;
+        }
+    }
+    if (!saw_emerald || !saw_purple) return 57;
+    if (rgb_builtin_effect("aurora_warm") != RGB_BUILTIN_AURORA_WARM ||
+        rgb_builtin_default_period(RGB_BUILTIN_AURORA_WARM) != 8000) return 58;
+    bool saw_cyan = false, saw_yellow = false, saw_orange = false, saw_orange_red = false;
+    for (int t = 0; t < 8000; t += 250) {
+        rgb_builtin_render(RGB_BUILTIN_AURORA_WARM, t, 8000, 8, 8, 0, false,
+                           aurora_base, aurora_frame);
+        for (int i = 0; i < 64; ++i) {
+            const RgbEffectPixel c = aurora_frame[i];
+            saw_cyan |= c.b >= 180 && c.g >= 100 && c.b > c.r;
+            saw_yellow |= c.r >= 180 && c.g >= 140 && c.b < 80;
+            saw_orange |= c.r >= 180 && c.g >= 50 && c.g < 150 && c.b < 50;
+            saw_orange_red |= c.r >= 180 && c.g < 60 && c.b < 30;
+        }
+    }
+    if (!saw_cyan || !saw_yellow || !saw_orange || !saw_orange_red) return 59;
     rgb_builtin_render(RGB_BUILTIN_FIRE, 0, 2000, 8, 1, 0, false, base, out);
     for (int i = 0; i < 8; ++i) saved[i] = out[i];
     rgb_builtin_render(RGB_BUILTIN_FIRE, 1000, 2000, 8, 1, 0, false, base, out);

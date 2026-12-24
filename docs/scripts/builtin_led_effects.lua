@@ -27,13 +27,14 @@ function on_update()
       bright = 20
       -- Выберите один эффект:
       -- Пока переключатель включён, яркость изменяется циклом ниже.
-      -- rgb_effect("aurora", {period = 8000, brightness = 30, gamma = true})
+      rgb_effect("aurora", {period = 8000, brightness = 30, gamma = true})
+      -- rgb_effect("aurora_warm", {period = 8000, brightness = 30, gamma = true})
       -- rgb_effect("fire", {frequency = 0.5, brightness = 20})
       -- rgb_effect("lava", {period = 8000, brightness = 30})
       -- rgb_effect("waterfall", {period = 8000, brightness = 30})
       -- rgb_effect("ripple", {period = 8000, brightness = 30})
       -- rgb_effect("wave_2d", {period = 8000, brightness = 40})
-      rgb_effect("rainbow_waves", {period = 4000, brightness = 20})
+      -- rgb_effect("rainbow_waves", {period = 4000, brightness = 20})
       -- rgb_effect("sunrise", {duration = 60000, brightness = 30})
       -- rgb_effect("sunset", {duration = 60000, brightness = 30})
       -- rgb_effect("stairs_on", {duration = 4000, steps = 8, color = "#ffcc88"})

@@ -10,6 +10,7 @@ RgbBuiltinEffect rgb_builtin_effect(const char *name) {
     if (!strcmp(name, "stairs_on")) return RGB_BUILTIN_STAIRS_ON;
     if (!strcmp(name, "stairs_off")) return RGB_BUILTIN_STAIRS_OFF;
     if (!strcmp(name, "aurora")) return RGB_BUILTIN_AURORA;
+    if (!strcmp(name, "aurora_warm")) return RGB_BUILTIN_AURORA_WARM;
     if (!strcmp(name, "fire")) return RGB_BUILTIN_FIRE;
     if (!strcmp(name, "lava")) return RGB_BUILTIN_LAVA;
     if (!strcmp(name, "waterfall")) return RGB_BUILTIN_WATERFALL;
@@ -26,6 +27,7 @@ uint32_t rgb_builtin_default_period(RgbBuiltinEffect effect) {
         case RGB_BUILTIN_STAIRS_ON:
         case RGB_BUILTIN_STAIRS_OFF: return 3000;
         case RGB_BUILTIN_AURORA: return 8000;
+        case RGB_BUILTIN_AURORA_WARM: return 8000;
         case RGB_BUILTIN_FIRE: return 2000;
         case RGB_BUILTIN_LAVA: return 4000;
         case RGB_BUILTIN_WATERFALL: return 3000;
@@ -254,7 +256,11 @@ bool rgb_builtin_render(RgbBuiltinEffect effect, uint64_t elapsed_ms, uint32_t p
         {180, 8, 0}, {255, 35, 0}, {255, 110, 8}, {255, 190, 70}, {255, 235, 190}
     };
     static const RgbEffectPixel aurora[] = {
-        {0, 0, 5}, {0, 18, 45}, {0, 85, 80}, {20, 200, 125}, {130, 255, 200}
+        {0, 220, 105}, {0, 145, 95}, {10, 35, 180},
+        {190, 0, 255}, {220, 0, 255}, {110, 0, 185}, {55, 0, 100}
+    };
+    static const RgbEffectPixel aurora_warm[] = {
+        {35, 175, 255}, {255, 220, 0}, {255, 150, 0}, {255, 55, 0}, {180, 15, 0}
     };
     static const RgbEffectPixel fire[] = {
         {0, 0, 0}, {100, 0, 0}, {230, 28, 0}, {255, 130, 0}, {255, 235, 130}
@@ -286,10 +292,13 @@ bool rgb_builtin_render(RgbBuiltinEffect effect, uint64_t elapsed_ms, uint32_t p
             c.r = (uint8_t)((unsigned)c.r * level / 255);
             c.g = (uint8_t)((unsigned)c.g * level / 255);
             c.b = (uint8_t)((unsigned)c.b * level / 255);
-        } else if (effect == RGB_BUILTIN_AURORA) {
+        } else if (effect == RGB_BUILTIN_AURORA || effect == RGB_BUILTIN_AURORA_WARM) {
             unsigned a = triangle(phase + x * 31 + y * 11);
             unsigned b = triangle(phase * 2 + x * 13 + y * 37 + 170);
-            c = gradient(aurora, 5, (a * 2 + b) / 3);
+            if (effect == RGB_BUILTIN_AURORA_WARM)
+                c = gradient(aurora_warm, 5, (a * 2 + b) / 3);
+            else
+                c = gradient(aurora, 7, (a * 2 + b) / 3);
         } else if (effect == RGB_BUILTIN_FIRE) {
             int height = rows > 1 ? y : x;
             int extent = rows > 1 ? rows : cols;

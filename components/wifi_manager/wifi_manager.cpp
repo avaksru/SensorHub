@@ -88,16 +88,17 @@ static void ap_grace_cancel(const char *why) {
    если он невалиден (WPA/WPA2 с пустым или коротким паролем -> ESP_ERR_WIFI_PASSWORD):
    softAP тогда стартует со значениями по умолчанию — SSID вида ESP_XXXXXX вместо
    AP_SSID и не той защитой. Отклонение конфига не должно проходить молча. */
-static void ap_apply_config(void) {
+static bool ap_apply_config(void) {
     esp_err_t err = ESP_FAIL;
     for (int i = 0; i < 5; i++) {
         err = esp_wifi_set_config(WIFI_IF_AP, &s_ap_cfg);
-        if (err == ESP_OK) return;
+        if (err == ESP_OK) return true;
         ESP_LOGW(TAG, "set AP config failed: %s (попытка %d), повтор через 200 мс", esp_err_to_name(err), i + 1);
         vTaskDelay(pdMS_TO_TICKS(200));
     }
     ESP_LOGE(TAG, "AP config отвергнут: %s — AP будет со значениями по умолчанию (SSID ESP_xxxxxx!)",
              esp_err_to_name(err));
+    return false;
 }
 
 static void reconnect_timer_cb(void *arg) {
@@ -295,8 +296,8 @@ if (!s_cfg.hostname.empty() && s_sta_netif) esp_netif_set_hostname(s_sta_netif, 
         // Нет настроек STA — сразу поднимаем AP (иначе устройство вообще недоступно)
         s_ap_active = true;
         esp_wifi_set_mode(WIFI_MODE_APSTA);
-        ap_apply_config();
-        ESP_LOGI(TAG, "AP started: SSID=%s, http://192.168.4.1 (нет настроек STA)", AP_SSID);
+        if (ap_apply_config())
+            ESP_LOGI(TAG, "AP started: SSID=%s, http://192.168.4.1 (нет настроек STA)", AP_SSID);
     } else {
         // Сначала пытаемся подключиться к STA только в режиме STA; AP начнём лишь при неудаче
         wifi_config_t sta = {};
@@ -317,9 +318,14 @@ if (!s_cfg.hostname.empty() && s_sta_netif) esp_netif_set_hostname(s_sta_netif, 
 static void ap_fallback_start(void) {
     if (s_ap_active) return;
     s_ap_active = true;
-    ap_apply_config();
-    esp_wifi_set_mode(WIFI_MODE_APSTA);
-    ESP_LOGI(TAG, "AP fallback started: SSID=%s, open http://192.168.4.1", AP_SSID);
+    esp_err_t err = esp_wifi_set_mode(WIFI_MODE_APSTA);
+    if (err != ESP_OK) {
+        s_ap_active = false;
+        ESP_LOGE(TAG, "failed to enable AP fallback: %s", esp_err_to_name(err));
+        return;
+    }
+    if (ap_apply_config())
+        ESP_LOGI(TAG, "AP fallback started: SSID=%s, open http://192.168.4.1", AP_SSID);
 }
 
 esp_err_t wifi_manager_apply(const WifiConfig &cfg) {
