@@ -551,7 +551,7 @@ body.net-off #tiles{opacity:.55}
     <div class="f">
       <label class="w">ID<input id="sid" placeholder="temp_room"></label>
       <label>Категория<select id="category"></select></label>
-      <label>Устройство<select id="typ"></select></label>
+      <label class="w">Устройство<select id="typ"></select><small id="deviceMeasurements" aria-hidden="true" style="display:none;text-transform:none;letter-spacing:normal"></small></label>
       <input id="drv" type="hidden">
       <label id="gpinLbl" style="display:none">Пин GPIO<input id="gpin" type="number" value="4" list="gp"></label>
       <label style="display:none">Шина<input id="bus" value="I2C_0"></label>
@@ -574,7 +574,7 @@ body.net-off #tiles{opacity:.55}
       <label id="jhmRawLbl" class="sw" style="display:none"><span>Сырое давление (raw)</span><input type="checkbox" id="jhmRaw"><i class="tk"></i></label>
       <label id="jhmSpeedLbl" style="display:none">I2C период, Гц<input id="jhmSpeed" type="number" value="10000"></label>
       <label class="w">Период опроса, мс<input id="int" type="number" value="5000" step="100"></label>
-      <label class="w">Единицы измерения (атрибут=единица)<input id="un" placeholder="temperature=°C, humidity=%, pressure=kPa"></label>
+      <label class="w">Единицы измерения (атрибут=единица)<input id="un" placeholder="temperature=°C, humidity=%, pressure=hPa"></label>
       <label id="minLbl" style="display:none">Минимум (HOMEd number)<input id="vmin" type="number" value="-100000" step="any"></label>
       <label id="maxLbl" style="display:none">Максимум (HOMEd number)<input id="vmax" type="number" value="100000" step="any"></label>
       <label id="stepLbl" style="display:none">Шаг (HOMEd number)<input id="vstep" type="number" value="1" step="any"></label>
@@ -741,6 +741,19 @@ const GPIO_TYPES={NTC:1,ADC:1,DS18B20:1,PIN:1,GPIO_IN:1};
 /* Отображаемые имена типов в web: в конфигурации внутреннее значение PIN/GPIO_IN не меняется */
 const TYPE_NAME={PIN:'GPIO_out (relay)',GPIO_IN:'GPIO_in (button)',INPUT:'ввод (переменная)',SWITCH:'переключатель (без GPIO)',THERMOSTAT_H:'термостат (гистерезис)',THERMOSTAT_W:'термостат (погодозависимый)',THERMOSTAT_PID:'термостат (PID)'};
 const DEVICE_NAME={ESP_TEMP:'Температура ESP',ADC:'Аналоговый вход (ADC)',PIN:'Цифровой выход (GPIO)',GPIO_IN:'Цифровой вход (GPIO)',INPUT:'Переменная',SWITCH:'Переключатель',THERMOSTAT_H:'Термостат с гистерезисом',THERMOSTAT_W:'Погодозависимый термостат',THERMOSTAT_PID:'PID-термостат',SCRIPT:'Датчик на Lua'};
+const DEVICE_MEASUREMENTS={
+  BME280:'температура (°C), влажность (%), давление (hPa)',
+  AHT20:'температура (°C), влажность (%)',
+  SHT3x:'температура (°C), влажность (%)',
+  SHT4x:'температура (°C), влажность (%)',
+  SCD40:'CO₂ (ppm), температура (°C), влажность (%)',
+  SCD41:'CO₂ (ppm), температура (°C), влажность (%)',
+  JHM1200:'температура (°C), давление (bar по умолчанию)',
+  NTC:'температура (°C)',
+  ESP_TEMP:'температура (°C)',
+  DS18B20:'температура (°C)',
+  ADC:'напряжение (V, при калибровке), значение АЦП'
+};
 const DEVICE_CATEGORIES=[
   {id:'sensors',name:'Датчики',types:['BME280','AHT20','SHT3x','SHT4x','SCD40','SCD41','JHM1200','DS18B20','NTC','ESP_TEMP']},
   {id:'io',name:'Входы и выходы',types:['ADC','GPIO_IN','PIN']},
@@ -755,6 +768,9 @@ function deviceCategory(type){
 function typeCh(){
   const option=$('typ').selectedOptions[0];
   $('drv').value=option?option.dataset.backend:'';
+  const measurements=DEVICE_MEASUREMENTS[$('typ').value]||'';
+  $('deviceMeasurements').textContent=measurements;
+  $('deviceMeasurements').style.display=measurements?'':'none';
   updVis();
   unDef();
 }
@@ -764,7 +780,7 @@ function categoryCh(preferred){
     items=items.filter(s=>s.type!==preferred.type);
     items.push(preferred);
   }
-  $('typ').innerHTML=items.map(s=>'<option value="'+H(s.type)+'" data-backend="'+H(s.backend)+'">'+H(DEVICE_NAME[s.type]||TYPE_NAME[s.type]||s.type)+'</option>').join('');
+  $('typ').innerHTML=items.map(s=>'<option value="'+H(s.type)+'" data-backend="'+H(s.backend)+'">'+H((DEVICE_NAME[s.type]||TYPE_NAME[s.type]||s.type)+(DEVICE_MEASUREMENTS[s.type]?' — '+DEVICE_MEASUREMENTS[s.type]:''))+'</option>').join('');
   if(preferred){
     const index=items.findIndex(s=>s.backend===preferred.backend&&s.type===preferred.type);
     $('typ').selectedIndex=index;
@@ -883,7 +899,7 @@ function updVis(){
   }
 }
 /* Типовые атрибуты и единицы по типу датчика — подставляются в поле «Единицы измерения» */
-const DEFU={BME280:'temperature=°C, humidity=%, pressure=kPa',AHT20:'temperature=°C, humidity=%',SHT3x:'temperature=°C, humidity=%',SCD40:'co2=ppm, temperature=°C, humidity=%',SCD41:'co2=ppm, temperature=°C, humidity=%',SHT4x:'temperature=°C, humidity=%',JHM1200:'temperature=°C, pressure=bar, pressure_raw=raw',NTC:'temperature=°C',ADC:'voltage=V, raw=ед.',DS18B20:'temperature=°C',ESP_TEMP:'temperature=°C'};
+const DEFU={BME280:'temperature=°C, humidity=%, pressure=hPa',AHT20:'temperature=°C, humidity=%',SHT3x:'temperature=°C, humidity=%',SCD40:'co2=ppm, temperature=°C, humidity=%',SCD41:'co2=ppm, temperature=°C, humidity=%',SHT4x:'temperature=°C, humidity=%',JHM1200:'temperature=°C, pressure=bar, pressure_raw=raw',NTC:'temperature=°C',ADC:'voltage=V, raw=ед.',DS18B20:'temperature=°C',ESP_TEMP:'temperature=°C'};
 let lastUN='';
 function unDef(){
   const d=DEFU[$('typ').value]||'';
