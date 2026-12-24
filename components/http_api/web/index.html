@@ -568,6 +568,10 @@ body.net-off #tiles{opacity:.55}
       <label id="inModelbl" style="display:none">Режим входа<select id="inMode"><option value="1">Вход + подтяжка к питанию</option><option value="0">Вход без подтяжки</option><option value="2">Вход + подтяжка к земле</option></select></label>
       <label id="inLevellbl" style="display:none">Активный уровень<select id="inLevel"><option value="1">ВКЛ при высоком уровне (1)</option><option value="0">ВКЛ при низком (0)</option></select></label>
       <label id="inDeblbl" style="display:none">Антидребезг, мс<input id="inDeb" type="number" value="50" step="10"></label>
+      <label id="jhmZeroLbl" style="display:none">Zero offset (сырой код 0)<input id="jhmZero" type="number" value="0"></label>
+      <label id="jhmMaxLbl" style="display:none">Диапазон датчика<input id="jhmMax" type="number" value="16"></label>
+      <label id="jhmRawLbl" class="sw" style="display:none"><span>Сырое давление (raw)</span><input type="checkbox" id="jhmRaw"><i class="tk"></i></label>
+      <label id="jhmSpeedLbl" style="display:none">I2C период, Гц<input id="jhmSpeed" type="number" value="10000"></label>
       <label class="w">Период опроса, мс<input id="int" type="number" value="5000" step="100"></label>
       <label class="w">Единицы измерения (атрибут=единица)<input id="un" placeholder="temperature=°C, humidity=%, pressure=kPa"></label>
       <label id="minLbl" style="display:none">Минимум (HOMEd number)<input id="vmin" type="number" value="-100000" step="any"></label>
@@ -742,16 +746,20 @@ function drvCh(){
 }
 /* Видимость полей формы: I2C-шина / пин GPIO / NTC-параметры / скрипт */
 function updVis(){
-  const isLua=$('drv').value==='lua',isVirt=$('drv').value==='virtual',onchip=$('drv').value==='builtin',t=$('typ').value;
-  const useGpio=!!GPIO_TYPES[t],isNtc=t==='NTC',isDs=t==='DS18B20',isPin=t==='PIN',isIn=t==='GPIO_IN';
-  /* Шина/адрес/SDA/SCL применимы только к I2C-датчикам — для остальных скрываются */
-  ['bus','addr','sda','scl'].forEach(x=>{const i2cOk=!onchip&&!isLua&&!isVirt&&!useGpio;$(x).disabled=!i2cOk;$(x).parentElement.style.display=i2cOk?'':'none'});
+  const isLua=$('drv').value==='lua',isVirt=$('drv').value==='virtual',onchip=$('drv').value==='builtin',isJhm=$('drv').value==='jhm1200',t=$('typ').value;
+  const useGpio=!!GPIO_TYPES[t],isNtc=t==='NTC',isDs=t==='DS18B20',isPin=t==='PIN',isIn=t==='GPIO_IN',isJhmT=t==='JHM1200';
+  /* JHM1200: software I2C на любых GPIO — шина скрыта, SDA/SCL/адрес нужны. Для остальных I2C-датчиков показываем всё, кроме встроенных/Lua/вирт/GPIO. */
+  const i2cOk=isJhm||(!onchip&&!isLua&&!isVirt&&!useGpio);
+  $('bus').disabled=!isJhm;$('bus').parentElement.style.display=isJhm?'':'none';
+  ['addr','sda','scl'].forEach(x=>{$(x).disabled=!i2cOk;$(x).parentElement.style.display=i2cOk?'':'none'});
   $('gpinLbl').style.display=useGpio?'grid':'none';
   ['ntcModelbl','ntcBetalbl','ntcR25lbl','ntcFixlbl','ntcVddlbl'].forEach(id=>$(id).style.display=isNtc?'grid':'none');
   ['dsIndexlbl','dsAddrlbl'].forEach(id=>$(id).style.display=isDs?'grid':'none');
   $('invLbl').style.display=(isPin||isIn)?'':'none';
   ['inModelbl','inLevellbl','inDeblbl'].forEach(id=>$(id).style.display=isIn?'grid':'none');
   $('scrLbl').style.display=isLua?'grid':'none';
+  /* параметры JHM1200 */
+  ['jhmZeroLbl','jhmMaxLbl','jhmRawLbl','jhmSpeedLbl'].forEach(id=>$(id).style.display=(isJhm&&isJhmT)?'grid':'none');
   /* «Сохранять состояние» — только у виртуальных элементов (INPUT/SWITCH) */
   $('prstLbl').style.display=isVirt?'':'none';
   /* «Discovery HOMEd» — для всех типов датчиков */
@@ -842,7 +850,7 @@ function updVis(){
   }
 }
 /* Типовые атрибуты и единицы по типу датчика — подставляются в поле «Единицы измерения» */
-const DEFU={BME280:'temperature=°C, humidity=%, pressure=kPa',AHT20:'temperature=°C, humidity=%',SHT3x:'temperature=°C, humidity=%',SCD40:'co2=ppm, temperature=°C, humidity=%',SCD41:'co2=ppm, temperature=°C, humidity=%',SHT4x:'temperature=°C, humidity=%',NTC:'temperature=°C',ADC:'voltage=V, raw=ед.',DS18B20:'temperature=°C',ESP_TEMP:'temperature=°C'};
+const DEFU={BME280:'temperature=°C, humidity=%, pressure=kPa',AHT20:'temperature=°C, humidity=%',SHT3x:'temperature=°C, humidity=%',SCD40:'co2=ppm, temperature=°C, humidity=%',SCD41:'co2=ppm, temperature=°C, humidity=%',SHT4x:'temperature=°C, humidity=%',JHM1200:'temperature=°C, pressure=bar, pressure_raw=raw',NTC:'temperature=°C',ADC:'voltage=V, raw=ед.',DS18B20:'temperature=°C',ESP_TEMP:'temperature=°C'};
 let lastUN='';
 function unDef(){
   const d=DEFU[$('typ').value]||'';
@@ -1109,6 +1117,13 @@ async function formSensor(){
       o.invert=$('inv').checked;
     }
   }
+  /* JHM1200 extra parameters */
+  if(o.driver==='jhm1200'&&o.type==='JHM1200'){
+    o.zero_offset=Math.floor(+$('jhmZero').value||0);
+    o.max_val=Math.floor(+$('jhmMax').value)||16;
+    o.raw_mode=$('jhmRaw').checked;
+    o.i2c_speed_hz=Math.max(1,Math.floor(+$('jhmSpeed').value)||10000);
+  }
   const un=parseUnits($('un').value);
   if($('un').value.trim()&&!Object.keys(un).length){toast('⚠ Единицы: формат «атрибут=единица», разделяйте запятыми');return null}
   if(Object.keys(un).length)o.units=un;
@@ -1238,6 +1253,10 @@ function startEdit(i){
   $('inMode').value=String(s.in_mode==null?1:s.in_mode);
   $('inLevel').value=String(s.in_level===0?0:1);
   $('inDeb').value=s.deb_ms==null?50:s.deb_ms;
+  $('jhmZero').value=Number.isFinite(s.zero_offset)?s.zero_offset:0;
+  $('jhmMax').value=Number.isFinite(s.max_val)?s.max_val:16;
+  $('jhmRaw').checked=!!s.raw_mode;
+  $('jhmSpeed').value=Number.isFinite(s.i2c_speed_hz)?s.i2c_speed_hz:10000;
   $('int').value=s.poll_interval_ms;
   $('prst').checked=!!s.persist;
   $('homed').checked=!!s.homed_discovery;

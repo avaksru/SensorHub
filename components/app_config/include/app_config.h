@@ -54,6 +54,16 @@ struct SensorConfig {
        Если включено, датчик будет добавлен в устройство HOMEd (ESP как одно устройство). */
     bool homed_discovery = false;
 
+    /* Параметры датчика давления JHM1200 (software/bit-bang I2C на любых GPIO).
+       zero_offset — сырой 24-битный код АЦП при нулевом давлении;
+       max_val     — диапазон датчика, единицы (например, 16 бар);
+       raw_mode    — возвращать сырое давление вместо масштабированного;
+       i2c_speed_hz — период bit-bang I2C (не боды!), по умолчанию 10000 Гц. */
+    int zero_offset = 0;
+    int max_val = 16;
+    bool raw_mode = false;
+    uint32_t i2c_speed_hz = 10000;
+
     /* Диапазон значений для виртуального поля ввода (driver="virtual", type="INPUT")
        при пробросе в HOMEd-custom. Используется в options как min/max/step. */
     double min = -100000.0;

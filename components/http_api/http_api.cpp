@@ -2175,6 +2175,7 @@ static esp_err_t supported_handler(httpd_req_t *req) {
         {"esp_iot", "SCD40"},    /* Sensirion SCD40: CO2 + Т + Вл, I2C 0x62 */
         {"esp_iot", "SCD41"},    /* Sensirion SCD41: тот же протокол, CO2 + Т + Вл */
         {"esp_iot", "SHT4x"},    /* Sensirion SHT40/41/43: Т + Вл, I2C 0x44 */
+        {"jhm1200", "JHM1200"},  /* датчик давления JHM1200: software I2C на любых GPIO */
         {"esp_iot", "NTC"},      /* термистор на входе АЦП */
         {"builtin", "ESP_TEMP"},
         {"builtin", "ADC"},      /* аналоговый вход встроенного АЦП */

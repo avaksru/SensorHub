@@ -9,6 +9,7 @@
 #include "adapter_esp_iot_sht3x.h"
 #include "adapter_scd4x.h"
 #include "adapter_sht4x.h"
+#include "adapter_jhm1200.h"
 #include "adapter_esp_iot_ntc.h"
 #include "adapter_builtin_esp_temp.h"
 #include "adapter_builtin_adc.h"
@@ -60,7 +61,11 @@ static std::unique_ptr<GenericSensor> createSensor(const SensorConfig &cfg) {
             return std::make_unique<Scd4xAdapter>();
         /* Sensirion SHT40/SHT41/SHT43 — один протокол */
         if (cfg.type == "SHT4x")  return std::make_unique<Sht4xAdapter>();
+        if (cfg.type == "JHM1200") return std::make_unique<Jhm1200Adapter>();
         if (cfg.type == "NTC")    return std::make_unique<EspIotNtcAdapter>();
+    }
+    if (cfg.driver == "jhm1200") {
+        if (cfg.type == "JHM1200") return std::make_unique<Jhm1200Adapter>();
     }
     if (cfg.driver == "builtin") {
         if (cfg.type == "ESP_TEMP") return std::make_unique<BuiltinEspTempAdapter>();

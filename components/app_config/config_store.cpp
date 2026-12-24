@@ -50,6 +50,13 @@ static cJSON *sensor_to_json(const SensorConfig &s) {
     cJSON_AddNumberToObject(o, "in_mode", s.in_mode);
     cJSON_AddNumberToObject(o, "in_level", s.in_level);
     cJSON_AddNumberToObject(o, "deb_ms", s.deb_ms);
+    /* JHM1200 pressure sensor parameters */
+    if (s.driver == "jhm1200") {
+        if (s.zero_offset != 0) cJSON_AddNumberToObject(o, "zero_offset", s.zero_offset);
+        if (s.max_val != 16) cJSON_AddNumberToObject(o, "max_val", s.max_val);
+        if (s.raw_mode) cJSON_AddBoolToObject(o, "raw_mode", s.raw_mode);
+        if (s.i2c_speed_hz != 10000) cJSON_AddNumberToObject(o, "i2c_speed_hz", (double)s.i2c_speed_hz);
+    }
     if (!s.units.empty()) {
         cJSON *units = cJSON_AddObjectToObject(o, "units");
         for (auto &kv : s.units) cJSON_AddStringToObject(units, kv.first.c_str(), kv.second.c_str());
@@ -173,6 +180,11 @@ esp_err_t config_store_sensors_from_json(const std::string &json, SensorSystemCo
             if ((v = cJSON_GetObjectItem(item, "deb_ms")) && cJSON_IsNumber(v)) s.deb_ms = v->valueint;
             if ((v = cJSON_GetObjectItem(item, "persist")) && cJSON_IsBool(v)) s.persist = cJSON_IsTrue(v);
             if ((v = cJSON_GetObjectItem(item, "homed_discovery")) && cJSON_IsBool(v)) s.homed_discovery = cJSON_IsTrue(v);
+            /* JHM1200 pressure sensor parameters */
+            if ((v = cJSON_GetObjectItem(item, "zero_offset")) && cJSON_IsNumber(v)) s.zero_offset = (int)v->valuedouble;
+            if ((v = cJSON_GetObjectItem(item, "max_val")) && cJSON_IsNumber(v)) s.max_val = (int)v->valuedouble;
+            if ((v = cJSON_GetObjectItem(item, "raw_mode")) && cJSON_IsBool(v)) s.raw_mode = cJSON_IsTrue(v);
+            if ((v = cJSON_GetObjectItem(item, "i2c_speed_hz")) && cJSON_IsNumber(v)) s.i2c_speed_hz = (uint32_t)v->valuedouble;
             if ((v = cJSON_GetObjectItem(item, "min")) && cJSON_IsNumber(v)) s.min = v->valuedouble;
             if ((v = cJSON_GetObjectItem(item, "max")) && cJSON_IsNumber(v)) s.max = v->valuedouble;
             if ((v = cJSON_GetObjectItem(item, "step")) && cJSON_IsNumber(v)) s.step = v->valuedouble;
