@@ -14,6 +14,7 @@ struct WifiStatus {
     std::string ap_ssid = "SensorHub-AP";
     int last_disconnect_reason = 0;
     std::string last_disconnect_reason_text;
+    std::string hostname;
 };
 
 esp_err_t wifi_manager_init(void);

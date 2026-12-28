@@ -7,6 +7,8 @@
 #include "esp_netif.h"
 #include "esp_wifi.h"
 #include "esp_timer.h"
+#include "esp_mac.h"
+#include "mdns.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include <cstdio>
@@ -35,6 +37,15 @@ static int s_last_disconnect_reason = 0;
 static int s_rssi = 0;
 static char s_ip[32] = "0.0.0.0";
 static esp_netif_t *s_sta_netif = nullptr;
+
+static std::string default_hostname() {
+    uint8_t mac[6] = {0};
+    esp_read_mac(mac, ESP_MAC_WIFI_STA);
+    char suffix[13];
+    snprintf(suffix, sizeof(suffix), "%02X%02X%02X%02X%02X%02X",
+             mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+    return std::string("SensorHUB_") + suffix;
+}
 static esp_timer_handle_t s_reconnect_timer = nullptr;
 static esp_timer_handle_t s_dhcp_timer = nullptr;
 static wifi_config_t s_ap_cfg;
@@ -236,11 +247,19 @@ static void event_handler(void *, esp_event_base_t base, int32_t id, void *data)
 esp_err_t wifi_manager_init(void) {
     WifiConfig loaded;
     if (config_store_load_wifi(loaded) == ESP_OK) s_cfg = loaded;
+    if (s_cfg.hostname.empty() || s_cfg.hostname == "SensorHUB") {
+        s_cfg.hostname = default_hostname();
+        ESP_ERROR_CHECK(config_store_save_wifi(s_cfg));
+    }
     esp_err_t ret = esp_netif_init();
     if (ret != ESP_OK && ret != ESP_ERR_INVALID_STATE) return ret;
     esp_event_loop_create_default();
     esp_netif_create_default_wifi_ap();
     s_sta_netif = esp_netif_create_default_wifi_sta();
+    ESP_RETURN_ON_ERROR(mdns_init(), TAG, "mDNS init");
+    ESP_RETURN_ON_ERROR(mdns_hostname_set(s_cfg.hostname.c_str()), TAG, "mDNS hostname");
+    ESP_RETURN_ON_ERROR(mdns_instance_name_set("SensorHUB"), TAG, "mDNS instance");
+    ESP_RETURN_ON_ERROR(mdns_service_add("SensorHUB", "_http", "_tcp", 80, nullptr, 0), TAG, "mDNS HTTP service");
     wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
     ESP_RETURN_ON_ERROR(esp_wifi_init(&cfg), TAG, "wifi init");
     esp_event_handler_instance_register(WIFI_EVENT, ESP_EVENT_ANY_ID, event_handler, nullptr, nullptr);
@@ -330,6 +349,9 @@ static void ap_fallback_start(void) {
 
 esp_err_t wifi_manager_apply(const WifiConfig &cfg) {
     s_cfg = cfg;
+    if (s_cfg.hostname.empty() || s_cfg.hostname == "SensorHUB") s_cfg.hostname = default_hostname();
+    if (mdns_hostname_set(s_cfg.hostname.c_str()) != ESP_OK)
+        ESP_LOGW(TAG, "failed to update mDNS hostname");
     s_applying = true;
     /* Новые настройки — любые отсрочки закрытия AP отменяются: состояние AP
        пересчитывается по свежим событиям (fallback поднимется заново, если нужно) */
@@ -393,6 +415,7 @@ WifiStatus wifi_manager_status(void) {
         st.uptime_s = (esp_timer_get_time() - connected_since_us) / 1000000;
     }
     st.ip = s_ip;
+    st.hostname = s_cfg.hostname;
     st.ap_ssid = AP_SSID;
     st.last_disconnect_reason = s_last_disconnect_reason;
     st.last_disconnect_reason_text = wifi_reason_str(s_last_disconnect_reason);

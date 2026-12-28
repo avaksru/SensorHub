@@ -381,7 +381,7 @@ body.net-off #tiles{opacity:.55}
     <div class="cols">
       <article class="card" id="c-wifi">
         <h2><span>WiFi</span><span class="hs"><span class="dot" id="wd"></span><span id="wst">…</span></span></h2>
-        <div id="ipsw" class="ipsw"><div><b>Контроллер подключён к роутеру — новый адрес: <a id="ipswurl" target="_blank" rel="noopener"></a></b></div><div class="mu">Эта страница открыта через точку доступа и скоро перестанет отвечать: подключитесь Wi-Fi этого устройства (телефона/ноута) к сети <b id="ipswssid"></b> и откройте новый адрес.</div></div>
+        <div id="ipsw" class="ipsw"><div><b>Контроллер подключён к роутеру — новый адрес: <a id="ipswurl" target="_blank" rel="noopener"></a></b></div><div><b>Адрес по имени в локальной сети (mDNS): <a id="ipswmdns" target="_blank" rel="noopener"></a></b></div><div class="mu">Эта страница открыта через точку доступа и скоро перестанет отвечать: подключитесь Wi-Fi этого устройства (телефона/ноута) к сети <b id="ipswssid"></b> и откройте новый адрес.</div></div>
         <div class="f">
           <label class="w">SSID<input id="wssid" placeholder="MyWiFi"></label>
           <label>Пароль<input id="wpass" type="password" placeholder="пусто — не менять"></label>
@@ -1800,7 +1800,7 @@ async function delSensor(i){
 }
 /* --- WiFi --- */
 let wifiConnected=false,wifiUptime=0,mqttConnected=false,mqttUptime=0;
-async function wifiLoad(){wb=await api('/api/wifi')||{};$('wssid').value=wb.ssid||'';$('whost').value=(wb.hostname&&wb.hostname!=''&&wb.hostname!='SensorHUB'?wb.hostname:'SensorHUB+$('mcid').value);$('wbssid').value=wb.bssid||''}
+async function wifiLoad(){wb=await api('/api/wifi')||{};const m=await api('/api/mqtt')||{};if(m.client_id)$('mcid').value=m.client_id;$('wssid').value=wb.ssid||'';$('whost').value=(wb.hostname&&wb.hostname!=''&&wb.hostname!='SensorHUB'?wb.hostname:'SensorHUB_'+($('mcid').value||'').replace(/[^a-fA-F0-9]/g,'').toUpperCase());$('wbssid').value=wb.bssid||''}
 async function wifiStat(){
   const s=await api('/api/wifi/status');if(!s)return;
   const ok=!!s.sta_connected;
@@ -1817,6 +1817,8 @@ async function wifiStat(){
   $('ipsw').classList.toggle('on',moved);
   if(moved){
     $('ipswurl').href='http://'+s.ip+'/';$('ipswurl').textContent='http://'+s.ip+'/';
+    const host=s.hostname||$('whost').value.trim()||('SensorHUB_'+($('mcid').value||'').replace(/[^a-fA-F0-9]/g,'').toUpperCase());
+    $('ipswmdns').href='http://'+host+'.local/';$('ipswmdns').textContent='http://'+host+'.local/';
     $('ipswssid').textContent=$('wssid').value.trim()||'родной WiFi';
   }
   if(moved&&!wifiStat.ipsh){wifiStat.ipsh=true;toast('✔ WiFi: новый адрес http://'+s.ip)}
@@ -1826,7 +1828,7 @@ async function wifiStat(){
 $('wsav').onclick=async()=>{
   const bssid=$('wbssid').value.trim();
   if(bssid && !/^([0-9A-Fa-f]{2}[-:]){5}([0-9A-Fa-f]{2})$/.test(bssid)) return toast('⚠ Некорректный MAC адрес');
-  const r=await POST('/api/wifi',{ssid:$('wssid').value.trim(),password:$('wpass').value||'***',hostname:$('whost').value.trim()||'SensorHUB',ap_fallback:wb.ap_fallback!==false,bssid:bssid});
+  const r=await POST('/api/wifi',{ssid:$('wssid').value.trim(),password:$('wpass').value||'***',hostname:$('whost').value.trim()||('SensorHUB_'+($('mcid').value||'').replace(/[^a-fA-F0-9]/g,'').toUpperCase()),ap_fallback:wb.ap_fallback!==false,bssid:bssid});
   if(!r)return toast('⚠ Ошибка сохранения WiFi');
   toast('Сохранено, подключаемся…');$('wpass').value='';
   for(let i=0;i<15;i++){await sl(2000);await wifiStat()}
@@ -3225,7 +3227,7 @@ $('nrel').onclick=()=>location.reload();
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)heartBeat()});
 
 /* --- запуск --- */
-bootSensors();loadTele();scriptsLoad();wifiLoad();mqttLoad();wifiStat();mqttStat();tzLoad();
+bootSensors();loadTele();scriptsLoad();mqttLoad();wifiLoad();wifiStat();mqttStat();tzLoad();
 heartBeat();setInterval(heartBeat,3000);
 api('/api/gpios').then(g=>{if(Array.isArray(g))$('gp').innerHTML=g.map(n=>'<option value="'+n+'">').join('')});
 /* пока нет связи с контроллером (netOff) фоновые опросы бессмысленны:

@@ -14,6 +14,8 @@
 # PROJECT_VER из CMakeLists.txt учитывается только при выключенной опции ниже:
 # иначе IDF подставляет CONFIG_APP_PROJECT_VER и игнорирует файл версии.
 # CONFIG_APP_PROJECT_VER_FROM_CONFIG is not set
+CONFIG_MDNS=y
+CONFIG_LWIP_DNS_SUPPORT_MDNS_QUERIES=y
 CONFIG_PARTITION_TABLE_CUSTOM=y
 CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
 CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y

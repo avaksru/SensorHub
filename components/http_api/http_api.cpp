@@ -490,10 +490,11 @@ static esp_err_t wifi_status_handler(httpd_req_t *req) {
     cJSON_AddBoolToObject(o, "sta_connected", st.sta_connected);
     cJSON_AddStringToObject(o, "ip", st.ip.c_str());
     cJSON_AddStringToObject(o, "ap_ssid", st.ap_ssid.c_str());
+    cJSON_AddStringToObject(o, "hostname", st.hostname.c_str());
     cJSON_AddNumberToObject(o, "rssi", st.rssi);
     cJSON_AddNumberToObject(o, "uptime_s", (double)st.uptime_s);
-cJSON_AddNumberToObject(o, "disconnect_reason", st.last_disconnect_reason);
-cJSON_AddStringToObject(o, "disconnect_reason_text", st.last_disconnect_reason_text.c_str());
+    cJSON_AddNumberToObject(o, "disconnect_reason", st.last_disconnect_reason);
+    cJSON_AddStringToObject(o, "disconnect_reason_text", st.last_disconnect_reason_text.c_str());
     char *str = cJSON_PrintUnformatted(o);
     httpd_resp_set_type(req, "application/json");
     esp_err_t r = httpd_resp_send(req, str, strlen(str));
