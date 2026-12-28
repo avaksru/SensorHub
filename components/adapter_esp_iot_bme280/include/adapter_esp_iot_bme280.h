@@ -9,6 +9,7 @@
 
 class EspIotBme280Adapter : public GenericSensor {
 public:
+    ~EspIotBme280Adapter() override;
     bool init(const SensorConfig &cfg) override;
     bool readData(SensorDataMap &outData) override;
     std::string id() const override { return cfg_.id; }

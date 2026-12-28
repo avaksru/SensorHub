@@ -14,6 +14,7 @@
    готовности образца возвращает false — это нормальное поведение. */
 class Scd4xAdapter : public GenericSensor {
 public:
+    ~Scd4xAdapter() override;
     bool init(const SensorConfig &cfg) override;
     bool readData(SensorDataMap &outData) override;
     std::string id() const override { return cfg_.id; }

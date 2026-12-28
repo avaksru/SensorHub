@@ -361,6 +361,54 @@ bool SensorManager::reload(const SensorSystemConfig &cfg) {
 
 /* Общий код опроса: readAll() — все датчики принудительно, pollDue() —
    только те, у кого истёк их poll_interval_ms. */
+bool SensorManager::applySingleSensorDelta(const SensorSystemConfig &cfg,
+                                           const std::string &id, bool added) {
+    std::string error;
+    if (!sensor_manager_validate_opentherm(cfg, error)) {
+        ESP_LOGE(TAG, "sensor configuration: %s", error.c_str());
+        return false;
+    }
+
+    std::lock_guard<std::mutex> reload_lock(reload_mutex_);
+    std::unique_ptr<GenericSensor> removed;
+    {
+        std::lock_guard<std::recursive_mutex> lock(mtx_);
+        auto sensor_it = std::find_if(sensors_.begin(), sensors_.end(),
+            [&id](const std::unique_ptr<GenericSensor> &sensor) {
+                return sensor->id() == id;
+            });
+
+        if (added) {
+            if (sensor_it != sensors_.end()) return false;
+            auto cfg_it = std::find_if(cfg.sensors.begin(), cfg.sensors.end(),
+                [&id](const SensorConfig &sensor_cfg) { return sensor_cfg.id == id; });
+            if (cfg_it == cfg.sensors.end()) return false;
+
+            auto sensor = createSensor(*cfg_it);
+            if (!sensor) return false;
+            ESP_LOGI(TAG, "adding sensor %s without reloading existing sensors", id.c_str());
+            cfg_ = cfg;
+            sensors_.push_back(std::move(sensor));
+            if (!sensors_.back()->init(*cfg_it)) {
+                ESP_LOGW(TAG, "failed to init sensor %s, will retry on poll", id.c_str());
+            }
+        } else {
+            if (sensor_it == sensors_.end()) return false;
+            ESP_LOGI(TAG, "removing sensor %s without reloading existing sensors", id.c_str());
+            (*sensor_it)->shutdown();
+            removed = std::move(*sensor_it);
+            sensors_.erase(sensor_it);
+            cfg_ = cfg;
+            latest_.erase(id);
+            latest_text_.erase(id);
+            last_poll_ms_.erase(id);
+        }
+    }
+
+    if (removed) removed->waitForShutdown();
+    return true;
+}
+
 bool SensorManager::poll(std::map<std::string, SensorDataMap> &out, bool only_due) const {
     {
         std::lock_guard<std::recursive_mutex> lock(mtx_);

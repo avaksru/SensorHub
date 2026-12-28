@@ -12,6 +12,11 @@ struct BusDescriptor {
     int scl_gpio = 22;
     uint32_t speed_hz = 100000;
     i2c_bus_handle_t handle = nullptr;
+#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 3, 0) && !CONFIG_I2C_BUS_BACKWARD_CONFIG
+    /* i2c_bus_create adopts the IDF master bus and holds an additional ref.
+       Keep our original handle so reset can release both references. */
+    i2c_master_bus_handle_t master_handle = nullptr;
+#endif
 };
 
 /* Результат сканера по одному адресу: обычное устройство ACK'ает и адрес, и данные. */

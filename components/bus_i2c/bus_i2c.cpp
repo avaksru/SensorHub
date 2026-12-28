@@ -49,6 +49,7 @@ static const BusDescriptor *ensure_i2c_locked(const SensorConfig &cfg)
         ESP_LOGE(TAG, "failed to initialize I2C bus %s: %s", cfg.bus.c_str(), esp_err_to_name(err));
         return nullptr;
     }
+    d.master_handle = master_handle;
 #endif
 
     i2c_bus_handle_t h = i2c_bus_create(d.port, &conf);
@@ -125,5 +126,16 @@ void bus_i2c_reset(void)
         i2c_bus_handle_t tmp = h;
         i2c_bus_delete(&tmp);
     }
+#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 3, 0) && !CONFIG_I2C_BUS_BACKWARD_CONFIG
+    for (auto &kv : g_buses) {
+        if (!kv.second.master_handle) continue;
+        esp_err_t err = i2c_del_master_bus(kv.second.master_handle);
+        if (err != ESP_OK) {
+            ESP_LOGW(TAG, "failed to release I2C bus %s: %s",
+                     kv.first.c_str(), esp_err_to_name(err));
+        }
+        kv.second.master_handle = nullptr;
+    }
+#endif
     g_buses.clear();
 }

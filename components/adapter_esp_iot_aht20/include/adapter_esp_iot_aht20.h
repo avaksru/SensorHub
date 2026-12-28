@@ -8,6 +8,7 @@
 
 class EspIotAht20Adapter : public GenericSensor {
 public:
+    ~EspIotAht20Adapter() override;
     bool init(const SensorConfig &cfg) override;
     bool readData(SensorDataMap &outData) override;
     std::string id() const override { return cfg_.id; }

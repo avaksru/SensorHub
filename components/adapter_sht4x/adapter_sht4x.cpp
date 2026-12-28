@@ -176,6 +176,11 @@ void Sht4xAdapter::cleanupDevice()
     initialized_ = false;
 }
 
+Sht4xAdapter::~Sht4xAdapter()
+{
+    cleanupDevice();
+}
+
 bool Sht4xAdapter::init(const SensorConfig &cfg)
 {
     /* Идемпотентность: чистим старое состояние перед повторной инициализацией */

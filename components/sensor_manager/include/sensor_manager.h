@@ -24,6 +24,7 @@ public:
     bool discoverySnapshot(DiscoverySnapshot &out) const noexcept;
     bool init(const SensorSystemConfig &cfg);
     bool reload(const SensorSystemConfig &cfg);
+    bool applySingleSensorDelta(const SensorSystemConfig &cfg, const std::string &id, bool added);
     ~SensorManager();
 
     /* Принудительный опрос всех датчиков немедленно (интервалы игнорируются).

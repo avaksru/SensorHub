@@ -1,6 +1,10 @@
 #include "adapter_esp_iot_sht3x.h"
 #include "esp_log.h"
 
+EspIotSht3xAdapter::~EspIotSht3xAdapter() {
+    if (dev_) sht3x_delete(&dev_);
+}
+
 bool EspIotSht3xAdapter::init(const SensorConfig &cfg) {
     /* Идемпотентность: чистим старое состояние перед повторной инициализацией */
     if (dev_) {

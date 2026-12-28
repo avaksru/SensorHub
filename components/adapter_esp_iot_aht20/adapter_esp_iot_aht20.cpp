@@ -1,6 +1,10 @@
 #include "adapter_esp_iot_aht20.h"
 #include "esp_log.h"
 
+EspIotAht20Adapter::~EspIotAht20Adapter() {
+    if (dev_) aht20_del_sensor(dev_);
+}
+
 bool EspIotAht20Adapter::init(const SensorConfig &cfg) {
     /* Идемпотентность: чистим старое состояние перед повторной инициализацией */
     if (dev_) {

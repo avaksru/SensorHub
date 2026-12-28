@@ -2586,6 +2586,47 @@ static int find_single_changed_sensor(const std::vector<SensorConfig> &prev,
     ESP_LOGI(TAG, "find_single_changed_sensor: changed_count=%d selected='%s'", changed, changed_id.c_str());
     return changed;
 }
+
+/* Return 1 for one added sensor, -1 for one removed sensor, 0 when there is
+   no structural delta, and 2 when a full reload is still required. */
+static int find_single_sensor_delta(const std::vector<SensorConfig> &prev,
+                                    const std::vector<SensorConfig> &cur,
+                                    std::string &delta_id)
+{
+    delta_id.clear();
+    std::map<std::string, const SensorConfig *> prev_by_id, cur_by_id;
+    for (const auto &sensor : prev) {
+        if (!prev_by_id.emplace(sensor.id, &sensor).second) return 2;
+    }
+    for (const auto &sensor : cur) {
+        if (!cur_by_id.emplace(sensor.id, &sensor).second) return 2;
+    }
+
+    int added = 0;
+    int removed = 0;
+    for (const auto &entry : cur_by_id) {
+        auto old = prev_by_id.find(entry.first);
+        if (old == prev_by_id.end()) {
+            delta_id = entry.first;
+            ++added;
+            continue;
+        }
+        if (!sensor_struct_equal(*old->second, *entry.second) ||
+            !sensor_values_equal(*old->second, *entry.second)) return 2;
+    }
+    for (const auto &entry : prev_by_id) {
+        if (!cur_by_id.count(entry.first)) {
+            delta_id = entry.first;
+            ++removed;
+        }
+    }
+
+    if (added == 1 && removed == 0) return 1;
+    if (removed == 1 && added == 0) return -1;
+    if (added == 0 && removed == 0) return 0;
+    return 2;
+}
+
 static esp_err_t config_post_handler(httpd_req_t *req) {
     size_t max_body = std::min((size_t)esp_get_free_heap_size() / 4,
                                heap_caps_get_largest_free_block(MALLOC_CAP_8BIT) / 2);
@@ -2613,8 +2654,19 @@ static esp_err_t config_post_handler(httpd_req_t *req) {
     }
     if (s_manager) {
         std::string changed_id;
-        int changed_count = retry_apply ? -1 : find_single_changed_sensor(previous, cfg.sensors, changed_id);
-        if (changed_count == 1 && previous.size() == cfg.sensors.size()) {
+        std::string delta_id;
+        int delta = retry_apply ? 2 : find_single_sensor_delta(previous, cfg.sensors, delta_id);
+        int changed_count = retry_apply || delta != 0 ? -1 :
+            find_single_changed_sensor(previous, cfg.sensors, changed_id);
+        if (delta == 1 || delta == -1) {
+            if (!s_manager->applySingleSensorDelta(cfg, delta_id, delta == 1)) {
+                ESP_LOGW(TAG, "config_post: failed to apply sensor %s %s",
+                         delta_id.c_str(), delta == 1 ? "addition" : "removal");
+                httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR,
+                                    "sensor update failed; configuration saved");
+                return ESP_FAIL;
+            }
+        } else if (changed_count == 1 && previous.size() == cfg.sensors.size()) {
             /* Изменился ровно один датчик, без добавления/удаления —
                переинициализируем и опрашиваем только его. */
             const SensorConfig *new_cfg = nullptr;
@@ -2629,10 +2681,8 @@ static esp_err_t config_post_handler(httpd_req_t *req) {
                     return ESP_FAIL;
                 }
             }
-        } else if (changed_count != 0 || previous.size() != cfg.sensors.size() || previous.empty()) {
-            /* Добавление/удаление датчика, изменение шин или нескольких
-               датчиков — полный reload(). changed_count == 0 без смены
-               размера означает, что конфиг совпал с текущим. */
+        } else if (delta == 2 || changed_count != 0 || previous.empty()) {
+            /* Несколько одновременных изменений требуют полного reload(). */
             if (!s_manager->reload(cfg)) {
                 s_manager->deferOpenThermApply();
                 httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "sensor reload failed");

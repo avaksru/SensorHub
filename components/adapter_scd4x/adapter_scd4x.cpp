@@ -87,6 +87,11 @@ void Scd4xAdapter::cleanupDevice()
     initialized_ = false;
 }
 
+Scd4xAdapter::~Scd4xAdapter()
+{
+    cleanupDevice();
+}
+
 bool Scd4xAdapter::init(const SensorConfig &cfg)
 {
     /* Идемпотентность: чистим старое состояние перед повторной инициализацией */

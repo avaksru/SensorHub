@@ -257,6 +257,40 @@ canvas{display:block;width:100%;height:36px;margin-top:8px}
 .mhd{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:14px}
 .mhd h2{margin:0;font-size:1.15rem;color:var(--color-highlight)}
 .mhd .ib{margin:0}
+/* Компактная раскладка конфигурационных окон датчиков и автоматизаций. */
+#smodal .mcard{max-width:820px;padding:14px 16px 16px}
+#smodal .mhd,#amodal .mhd{margin-bottom:8px}
+#smodal .f{grid-template-columns:repeat(6,minmax(0,1fr));align-items:start;gap:7px 10px}
+#smodal .f>label{align-content:start;grid-template-rows:minmax(2.4em,auto) auto}
+#smodal .f .i2c-category{grid-column:span 2}
+#smodal .f .i2c-device{grid-column:span 4}
+#smodal .f .i2c-address,#smodal .f .i2c-poll{grid-column:span 2}
+#smodal .f .i2c-sda,#smodal .f .i2c-scl{grid-column:span 1}
+#smodal .f label{gap:3px;font-size:.74rem;line-height:1.2}
+#smodal .f input:not([type=checkbox]),#smodal .f select{min-height:28px;height:28px;box-sizing:border-box}
+#smodal .f input[type=number]{width:11ch;min-width:11ch;max-width:11ch;padding:0 5px;line-height:1.2}
+#smodal .toggles{gap:0 12px}
+#smodal .toggles .sw{flex:1 1 calc(50% - 6px);min-height:30px}
+#smodal .ot-flags{column-gap:10px}
+#smodal #otConfig{padding:8px 10px}
+#smodal #otConfig legend{padding:0 5px}
+#amodal .mcard{padding:14px 16px 16px}
+#amodal .f{gap:7px 10px}
+#amodal .card{padding:10px;margin-top:8px!important}
+#amodal .card h2{margin:0 0 6px;font-size:1rem}
+#amodal .lst{gap:5px}
+#amodal .it{gap:7px;padding:7px 8px}
+#amodal .act{gap:6px;margin-top:6px}
+#amodal .act[style]{margin-top:10px!important}
+@media(max-width:600px){
+  #smodal .mcard,#amodal .mcard{padding:12px}
+  #smodal .f{grid-template-columns:1fr 1fr}
+  #smodal .f .i2c-category,#smodal .f .i2c-device{grid-column:1/-1}
+  #smodal .f .i2c-address{grid-column:1/-1}
+  #smodal .f .i2c-sda,#smodal .f .i2c-scl{grid-column:span 1}
+  #smodal .f .i2c-poll{grid-column:1/-1}
+  #smodal .toggles .sw{flex-basis:100%}
+}
 .b.sml{min-height:30px;padding:0 14px;font-size:.98rem}
 #toast{position:fixed;left:50%;bottom:calc(20px + env(safe-area-inset-bottom));transform:translate(-50%,14px);padding:10px 16px;border:1px solid var(--border-main);border-radius:var(--border-radius);background:var(--background-shade);color:var(--color-highlight);font-weight:600;font-size:1.04rem;box-shadow:var(--box-shadow);opacity:0;pointer-events:none;transition:.25s;z-index:99;max-width:92vw}
 #toast.on{opacity:1;transform:translate(-50%,0)}
@@ -589,14 +623,14 @@ body.net-off #tiles{opacity:.55}
     <div class="mhd"><h2 id="fh">Добавить датчик</h2><button class="ib" id="sx" title="Закрыть">✕</button></div>
     <div class="f">
       <label class="w">ID<input id="sid" placeholder="temp_room"></label>
-      <label>Категория<select id="category"></select></label>
-      <label class="w">Устройство<select id="typ"></select><small id="deviceMeasurements" aria-hidden="true" style="display:none;text-transform:none;letter-spacing:normal"></small></label>
+      <label class="i2c-category">Категория<select id="category"></select></label>
+      <label class="i2c-device">Устройство<select id="typ"></select><small id="deviceMeasurements" aria-hidden="true" style="display:none;text-transform:none;letter-spacing:normal"></small></label>
       <input id="drv" type="hidden">
       <label id="gpinLbl" style="display:none">Пин GPIO<input id="gpin" type="number" value="4" list="gp"></label>
       <label style="display:none">Шина<input id="bus" value="I2C_0"></label>
-      <label style="display:none">Адрес<input id="addr" placeholder="напр. 0x44 (пусто = авто-скан)"><button type="button" class="ib" id="i2cScan" title="Сканировать шину и подставить найденный адрес" style="width:auto;min-height:30px;height:30px;margin-top:6px;font-size:13px;padding:0 10px">🔎 скан</button></label>
-      <label style="display:none">SDA<input id="sda" type="number" value="21" list="gp"></label>
-      <label style="display:none">SCL<input id="scl" type="number" value="22" list="gp"></label>
+      <label class="i2c-address" style="display:none">Адрес<input id="addr" placeholder="напр. 0x44 (пусто = авто-скан)"><button type="button" class="ib" id="i2cScan" title="Сканировать шину и подставить найденный адрес" style="width:auto;min-height:30px;height:30px;margin-top:6px;font-size:13px;padding:0 10px">🔎 скан</button></label>
+      <label class="i2c-sda" style="display:none">SDA<input id="sda" type="number" value="21" list="gp"></label>
+      <label class="i2c-scl" style="display:none">SCL<input id="scl" type="number" value="22" list="gp"></label>
       <label id="ntcModelbl" style="display:none">Схема NTC<select id="ntcMode"><option value="2">NTC к земле</option><option value="1">NTC к питанию</option></select></label>
       <label id="ntcBetalbl" style="display:none">B-коэффициент<input id="ntcBeta" type="number" value="3950"></label>
       <label id="ntcR25lbl" style="display:none">R NTC при 25 °C, Ом<input id="ntcR25" type="number" value="10000"></label>
@@ -650,7 +684,7 @@ body.net-off #tiles{opacity:.55}
         <div id="otRows"></div>
         <button type="button" class="b gh" id="otAddRow">＋ Параметр</button>
       </fieldset>
-      <label class="w">Период опроса, мс<input id="int" type="number" value="5000" step="100"></label>
+      <label class="w i2c-poll">Период опроса, мс<input id="int" type="number" value="5000" step="100"></label>
       <label class="w">Единицы измерения (атрибут=единица)<input id="un" placeholder="temperature=°C, humidity=%, pressure=hPa"></label>
       <label id="minLbl" style="display:none">Минимум (HOMEd number)<input id="vmin" type="number" value="-100000" step="any"></label>
       <label id="maxLbl" style="display:none">Максимум (HOMEd number)<input id="vmax" type="number" value="100000" step="any"></label>

@@ -1,6 +1,10 @@
 #include "adapter_esp_iot_bme280.h"
 #include "esp_log.h"
 
+EspIotBme280Adapter::~EspIotBme280Adapter() {
+    if (dev_) bme280_delete(&dev_);
+}
+
 bool EspIotBme280Adapter::init(const SensorConfig &cfg) {
     /* Идемпотентность: чистим старое состояние перед повторной инициализацией */
     if (dev_) {

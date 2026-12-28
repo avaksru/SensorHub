@@ -14,6 +14,7 @@
    Атрибуты чтения: temperature (°C), humidity (%). */
 class Sht4xAdapter : public GenericSensor {
 public:
+    ~Sht4xAdapter() override;
     bool init(const SensorConfig &cfg) override;
     bool readData(SensorDataMap &outData) override;
     std::string id() const override { return cfg_.id; }
