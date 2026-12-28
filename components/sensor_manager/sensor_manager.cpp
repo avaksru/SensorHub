@@ -18,11 +18,16 @@
 #include "adapter_ds18b20.h"
 #include "adapter_lua.h"
 #include "adapter_virtual.h"
+#include "adapter_opentherm.h"
+#include "opentherm_state.h"
 #include "virtual_state.h"
 #include "app_config.h"
 #include "adc_shared.h"
 #include "onewire_shared.h"
 #include "bus_i2c.h"
+#include "gpio_map.h"
+#include "rgb_led.h"
+#include "driver/gpio.h"
 #include "config_store.h"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -37,6 +42,7 @@
 #include <cfloat>
 #include <memory>
 #include <mutex>
+#include <algorithm>
 
 static const char *TAG = "sensor_manager";
 
@@ -51,7 +57,51 @@ void sensor_manager_set_automation(LocalAutomation *automation) {
 
 #define POLL_TICK_MS 500
 
+bool sensor_manager_validate_opentherm(const SensorSystemConfig &cfg, std::string &error) {
+    const auto available = gpio_map_available();
+    for (size_t i = 0; i < cfg.sensors.size(); ++i) {
+        const auto &ot = cfg.sensors[i];
+        if (ot.driver != "opentherm" || ot.type != "OPENTHERM") continue;
+        const int rx = ot.opentherm_rx_gpio, tx = ot.opentherm_tx_gpio;
+        if (rx == tx || !GPIO_IS_VALID_GPIO(rx) || !GPIO_IS_VALID_OUTPUT_GPIO(tx) ||
+            std::find(available.begin(), available.end(), rx) == available.end() ||
+            std::find(available.begin(), available.end(), tx) == available.end() ||
+            rgb_led_owns_gpio(rx) || rgb_led_owns_gpio(tx)) {
+            error = ot.id + ": invalid or unavailable OpenTherm GPIO";
+            return false;
+        }
+        for (size_t j = 0; j < cfg.sensors.size(); ++j) {
+            if (i == j) continue;
+            const auto &other = cfg.sensors[j];
+            if (ot.id == other.id) {
+                error = ot.id + ": duplicate sensor ID";
+                return false;
+            }
+            bool conflicts = false;
+            if (other.driver == "opentherm" && other.type == "OPENTHERM") {
+                conflicts = other.opentherm_rx_gpio == rx || other.opentherm_rx_gpio == tx ||
+                            other.opentherm_tx_gpio == rx || other.opentherm_tx_gpio == tx;
+            } else if (other.driver == "onewire" ||
+                       (other.driver == "builtin" && other.type != "ESP_TEMP") ||
+                       (other.driver == "esp_iot" && other.type == "NTC")) {
+                conflicts = other.gpio == rx || other.gpio == tx;
+            } else if ((other.driver == "esp_iot" && other.type != "NTC") ||
+                       other.driver == "jhm1200") {
+                conflicts = other.sda_gpio == rx || other.sda_gpio == tx ||
+                            other.scl_gpio == rx || other.scl_gpio == tx;
+            }
+            if (conflicts) {
+                error = ot.id + ": GPIO conflicts with " + other.id;
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 static std::unique_ptr<GenericSensor> createSensor(const SensorConfig &cfg) {
+    if (cfg.driver == "opentherm" && cfg.type == "OPENTHERM")
+        return std::make_unique<OpenThermAdapter>();
     if (cfg.driver == "esp_iot") {
         if (cfg.type == "BME280") return std::make_unique<EspIotBme280Adapter>();
         if (cfg.type == "AHT20")  return std::make_unique<EspIotAht20Adapter>();
@@ -107,6 +157,54 @@ bool SensorManager::init(const SensorSystemConfig &cfg) {
     return reload(cfg);
 }
 
+void SensorManager::deferOpenThermApply() {
+    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    ot_apply_pending_ = true;
+    ot_state_pending_ = true;
+}
+
+bool SensorManager::needsOpenThermApply() const {
+    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    return ot_apply_pending_;
+}
+
+bool SensorManager::syncOpenThermState(std::string &error) {
+    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    ot_state_pending_ = true;
+    for (const auto &cfg : cfg_.sensors) {
+        if (cfg.driver != "opentherm" || cfg.type != "OPENTHERM") continue;
+        bool ready = false;
+        for (const auto &sensor : sensors_) {
+            if (sensor->id() == cfg.id && sensor->isInitialized()) {
+                ready = true;
+                break;
+            }
+        }
+        if (!ready) {
+            ot_apply_pending_ = true;
+            error = "sensor_not_initialized: " + cfg.id;
+            return false;
+        }
+    }
+    ot_apply_pending_ = false;
+    esp_err_t err = opentherm_state_sync(cfg_.sensors);
+    if (err != ESP_OK) {
+        error = std::string("opentherm_state_sync: ") + esp_err_to_name(err);
+        ESP_LOGE(TAG, "%s", error.c_str());
+        return false;
+    }
+    ot_state_pending_ = false;
+    return true;
+}
+
+bool SensorManager::finishPendingOpenThermState(std::string &error) {
+    {
+        std::lock_guard<std::recursive_mutex> lock(mtx_);
+        if (!ot_state_pending_ || ot_apply_pending_) return true;
+    }
+    return syncOpenThermState(error);
+}
+
 SensorManager::~SensorManager() {
     std::lock_guard<std::mutex> reload_lock(reload_mutex_);
     std::vector<std::unique_ptr<GenericSensor>> old_sensors;
@@ -119,6 +217,11 @@ SensorManager::~SensorManager() {
 }
 
 bool SensorManager::reload(const SensorSystemConfig &cfg) {
+    std::string error;
+    if (!sensor_manager_validate_opentherm(cfg, error)) {
+        ESP_LOGE(TAG, "sensor configuration: %s", error.c_str());
+        return false;
+    }
     std::lock_guard<std::mutex> reload_lock(reload_mutex_);
     std::vector<std::unique_ptr<GenericSensor>> old_sensors;
     {
@@ -340,6 +443,84 @@ bool SensorManager::setControl(const std::string &id, int value) {
         latest_[id]["state"] = (float)(value ? 1 : 0);
         notifyChanged(id);
         return true;
+    }
+    return false;
+}
+
+bool SensorManager::openThermRequest(const std::string &sensor_id, unsigned int type,
+                                    unsigned int id, unsigned int data, uint32_t &ticket,
+                                    std::string &error) {
+    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    for (const auto &sensor : sensors_) {
+        if (sensor->id() != sensor_id) continue;
+        return sensor->requestRaw(type, id, data, ticket, error);
+    }
+    error = "not_found";
+    return false;
+}
+
+bool SensorManager::openThermResult(const std::string &sensor_id, uint32_t ticket,
+                                   RawCommandResult &result, bool consume) {
+    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    for (const auto &sensor : sensors_) {
+        if (sensor->id() != sensor_id) continue;
+        if (!sensor->rawCommandResult(ticket, result, consume)) return false;
+        if (!consume && result.complete && ((result.request >> 28) & 7u) == 0 &&
+            ((result.request >> 16) & 0xffu) == 0) {
+            SensorDataMap data;
+            if (sensor->readData(data)) {
+                latest_[sensor_id] = std::move(data);
+                notifyChanged(sensor_id);
+            }
+        }
+        return true;
+    }
+    return false;
+}
+
+bool SensorManager::openThermStatus(const std::string &sensor_id, unsigned int bit, bool value,
+                                    uint32_t &ticket, std::string &error) {
+    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    for (const auto &sensor : sensors_) {
+        if (sensor->id() == sensor_id)
+            return sensor->requestOpenThermStatus(bit, value, ticket, error);
+    }
+    error = "not_found";
+    return false;
+}
+
+bool SensorManager::setOpenThermParameter(const std::string &sensor_id, const std::string &attribute,
+                                          double value, double &actual, std::string &error) {
+    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    for (const auto &sensor : sensors_) {
+        if (sensor->id() != sensor_id) continue;
+        if (!sensor->setOpenThermParameter(attribute, value, actual, error)) return false;
+        SensorDataMap data;
+        if (sensor->readData(data)) {
+            latest_[sensor_id] = std::move(data);
+            SensorTextDataMap text;
+            if (sensor->readTextData(text) && !text.empty()) latest_text_[sensor_id] = std::move(text);
+            else latest_text_.erase(sensor_id);
+            notifyChanged(sensor_id);
+        }
+        return true;
+    }
+    error = "not_found";
+    return false;
+}
+
+bool SensorManager::openThermClearResults(const std::string &sensor_id, size_t &count) {
+    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    for (const auto &cfg : cfg_.sensors) {
+        if (cfg.id != sensor_id || cfg.driver != "opentherm" || cfg.type != "OPENTHERM")
+            continue;
+        for (const auto &sensor : sensors_) {
+            if (sensor->id() == sensor_id) {
+                count = sensor->clearRawCommandResults();
+                return true;
+            }
+        }
+        break;
     }
     return false;
 }

@@ -9,6 +9,14 @@
 using SensorDataMap = std::map<std::string, float>;
 using SensorTextDataMap = std::map<std::string, std::string>;
 
+struct RawCommandResult {
+    bool complete = false;
+    std::string status = "queued";
+    uint32_t request = 0;
+    uint32_t response = 0;
+    bool has_response = false;
+};
+
 class GenericSensor {
 public:
     virtual bool init(const SensorConfig &cfg) = 0;
@@ -29,6 +37,14 @@ public:
     virtual bool isControllable() const { return false; }
     virtual bool setControl(int value) { return false; }
     virtual bool setControlTransient(int value) { return setControl(value); }
+    virtual bool requestRaw(unsigned int, unsigned int, unsigned int, uint32_t &,
+                            std::string &error) { error = "unsupported"; return false; }
+    virtual bool requestOpenThermStatus(unsigned int, bool, uint32_t &,
+                                        std::string &error) { error = "unsupported"; return false; }
+    virtual bool setOpenThermParameter(const std::string &, double, double &,
+                                       std::string &error) { error = "unsupported"; return false; }
+    virtual bool rawCommandResult(uint32_t, RawCommandResult &, bool) { return false; }
+    virtual size_t clearRawCommandResults() { return 0; }
     virtual void shutdown() {}
     virtual void waitForShutdown() {}
     virtual ~GenericSensor() = default;

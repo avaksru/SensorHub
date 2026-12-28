@@ -20,6 +20,14 @@ public:
     virtual std::map<std::string, SensorTextDataMap> latestTextReadings() const { return {}; }
     /* Актуальная конфигурация элементов (для проверки занятых GPIO) */
     virtual std::vector<SensorConfig> configs() const = 0;
+    virtual bool openThermRequest(const std::string &, unsigned int, unsigned int, unsigned int,
+                                  uint32_t &, std::string &error) {
+        error = "unsupported";
+        return false;
+    }
+    virtual bool openThermResult(const std::string &, uint32_t, RawCommandResult &, bool) {
+        return false;
+    }
 
     /* Изменить runtime-параметры виртуального PID-термостата.
        Реализуется SensorManager; по умолчанию — false (PID-термостат недоступен). */

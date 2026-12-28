@@ -9,6 +9,7 @@ struct HomedDiscoveryConfig {
     std::string homed_topic = "homed/custom";   // Топик HOMEd-custom для команд
     std::string service_name = "custom";          // Имя сервиса HOMEd (сегмент в топиках fd/td)
     std::string device_name_prefix = "SensorHUB";  // Префикс имени устройства
+    bool discovery = true;                         // Флаг discovery устройства в HOMEd (updateDevice)
     uint32_t availability_interval_ms = 30000;     // Интервал публикации online/offline
     uint32_t layout_republish_interval_ms = 60000; // Интервал перепубликации layout
 };
@@ -41,7 +42,8 @@ void homed_discovery_publish_availability(bool online, bool retain = false);
 
 /* Обработка входящих MQTT сообщений на control топике (TD).
    Парсит JSON и вызывает control_callback для каждого ключа. */
-void homed_discovery_handle_mqtt(const std::string& topic, const std::string& payload);
+void homed_discovery_handle_mqtt(const std::string& topic, const std::string& payload,
+                                 bool retained = false, bool duplicate = false, bool complete = true);
 
 /* Callback для управления датчиками из HOMEd.
    Возвращает true если управление успешно. */

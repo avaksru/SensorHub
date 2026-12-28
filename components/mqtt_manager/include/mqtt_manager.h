@@ -24,7 +24,8 @@ esp_err_t mqtt_manager_subscribe(const std::string &topic);
 MqttStatus mqtt_manager_status(void);
 
 // callback signature: topic, payload
-using mqtt_message_cb_t = std::function<void(const std::string &topic, const std::string &payload)>;
+using mqtt_message_cb_t = std::function<void(const std::string &topic, const std::string &payload,
+                                             bool retained, bool duplicate, bool complete)>;
 void mqtt_manager_set_message_callback(mqtt_message_cb_t cb);
 const MqttConfig &mqtt_manager_config(void);
 

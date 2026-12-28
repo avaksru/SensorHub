@@ -558,6 +558,53 @@ static int l_pid_set(lua_State *L) {
     return 1;
 }
 
+static int l_opentherm_request(lua_State *L) {
+    const char *sensor = luaL_checkstring(L, 1);
+    const char *operation = luaL_checkstring(L, 2);
+    lua_Integer id = luaL_checkinteger(L, 3);
+    lua_Integer data = luaL_checkinteger(L, 4);
+    unsigned int type;
+    if (!strcmp(operation, "read")) type = 0;
+    else if (!strcmp(operation, "write")) type = 1;
+    else if (!strcmp(operation, "invalid")) type = 2;
+    else return luaL_error(L, "opentherm_request: expected read, write or invalid");
+    if (id < 0 || id > 255 || data < 0 || data > 65535)
+        return luaL_error(L, "opentherm_request: id or data out of range");
+    uint32_t ticket = 0;
+    std::string error;
+    if (!s_src || !s_src->openThermRequest(sensor, type, (unsigned int)id,
+                                            (unsigned int)data, ticket, error)) {
+        lua_pushnil(L);
+        lua_pushstring(L, s_src ? error.c_str() : "not_running");
+        return 2;
+    }
+    lua_pushinteger(L, ticket);
+    return 1;
+}
+
+static int l_opentherm_result(lua_State *L) {
+    const char *sensor = luaL_checkstring(L, 1);
+    lua_Integer ticket = luaL_checkinteger(L, 2);
+    if (ticket <= 0 || (uint64_t)ticket > UINT32_MAX)
+        return luaL_error(L, "opentherm_result: invalid ticket");
+    bool consume = lua_isnoneornil(L, 3) || lua_toboolean(L, 3);
+    RawCommandResult result;
+    if (!s_src || !s_src->openThermResult(sensor, (uint32_t)ticket, result, consume)) {
+        lua_pushnil(L);
+        lua_pushstring(L, "not_found");
+        return 2;
+    }
+    lua_newtable(L);
+    lua_pushboolean(L, result.complete); lua_setfield(L, -2, "complete");
+    lua_pushstring(L, result.status.c_str()); lua_setfield(L, -2, "status");
+    lua_pushinteger(L, result.request); lua_setfield(L, -2, "request");
+    if (result.has_response) {
+        lua_pushinteger(L, result.response); lua_setfield(L, -2, "response");
+        lua_pushinteger(L, result.response & 0xffffu); lua_setfield(L, -2, "data");
+    }
+    return 1;
+}
+
 /* mqtt_publish(topic, payload, retain?); payload по умолчанию "", retain по умолчанию false */
 static int l_mqtt_publish(lua_State *L) {
     const char *topic = luaL_checkstring(L, 1);
@@ -864,6 +911,11 @@ static bool pin_allowed(int pin, std::string *why) {
     }
     if (s_src) {
         for (auto &c : s_src->configs()) {
+            if (c.driver == "opentherm" &&
+                (c.opentherm_rx_gpio == pin || c.opentherm_tx_gpio == pin)) {
+                if (why) *why = "GPIO " + std::to_string(pin) + " занят OpenTherm '" + c.id + "'";
+                return false;
+            }
             if (c.driver != "lua" && (c.sda_gpio == pin || c.scl_gpio == pin)) {
                 if (why) *why = "GPIO " + std::to_string(pin) + " занят шиной I2C датчика '" + c.id + "'";
                 return false;
@@ -2103,6 +2155,8 @@ static bool vm_open(void) {
     lua_register(s_L, "thermostat_set", l_thermostat_set);
     lua_register(s_L, "weather_thermostat_set", l_thermostat_set);
     lua_register(s_L, "pid_set", l_pid_set);
+    lua_register(s_L, "opentherm_request", l_opentherm_request);
+    lua_register(s_L, "opentherm_result", l_opentherm_result);
     lua_register(s_L, "mqtt_publish", l_mqtt_publish);
     lua_register(s_L, "mqtt_connected", l_mqtt_connected);
     lua_register(s_L, "mqtt_subscribe", l_mqtt_subscribe);

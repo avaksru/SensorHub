@@ -216,6 +216,7 @@ static esp_err_t rgb_effect_post_handler(httpd_req_t *req);
 static esp_err_t time_get_handler(httpd_req_t *req);
 static esp_err_t time_post_handler(httpd_req_t *req);
 static esp_err_t control_post_handler(httpd_req_t *req);
+static esp_err_t opentherm_post_handler(httpd_req_t *req);
 static esp_err_t virtual_list_handler(httpd_req_t *req);
 static esp_err_t virtual_post_handler(httpd_req_t *req);
 static esp_err_t thermostat_post_handler(httpd_req_t *req);
@@ -266,6 +267,134 @@ static std::string read_body(httpd_req_t *req, size_t max_len) {
     return body;
 }
 
+static bool json_uint(const cJSON *item, double max, unsigned int &value) {
+    if (!cJSON_IsNumber(item) || !std::isfinite(item->valuedouble) ||
+        item->valuedouble < 0 || item->valuedouble > max ||
+        std::floor(item->valuedouble) != item->valuedouble) return false;
+    value = (unsigned int)item->valuedouble;
+    return true;
+}
+
+static esp_err_t opentherm_post_handler(httpd_req_t *req) {
+    if (!s_manager) return httpd_resp_send_500(req);
+    std::string body = read_body(req, 2048);
+    cJSON *root = cJSON_Parse(body.c_str());
+    const cJSON *sensor = root ? cJSON_GetObjectItemCaseSensitive(root, "sensor") : nullptr;
+    const cJSON *action = root ? cJSON_GetObjectItemCaseSensitive(root, "action") : nullptr;
+    if (!cJSON_IsString(sensor) || !sensor->valuestring[0] || !cJSON_IsString(action)) {
+        cJSON_Delete(root);
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "sensor and action required");
+    }
+    const std::string sensor_id = sensor->valuestring;
+    const std::string operation = action->valuestring;
+    cJSON *out = cJSON_CreateObject();
+    if (!out) { cJSON_Delete(root); return httpd_resp_send_500(req); }
+    uint32_t consume_ticket = 0;
+    if (operation == "request") {
+        const cJSON *type = cJSON_GetObjectItemCaseSensitive(root, "type");
+        unsigned int id, data;
+        if (!cJSON_IsString(type) ||
+            !json_uint(cJSON_GetObjectItemCaseSensitive(root, "id"), 255, id) ||
+            !json_uint(cJSON_GetObjectItemCaseSensitive(root, "data"), 65535, data)) {
+            cJSON_Delete(out); cJSON_Delete(root);
+            return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "invalid type, id or data");
+        }
+        unsigned int message_type;
+        if (!strcmp(type->valuestring, "read")) message_type = 0;
+        else if (!strcmp(type->valuestring, "write")) message_type = 1;
+        else if (!strcmp(type->valuestring, "invalid")) message_type = 2;
+        else {
+            cJSON_Delete(out); cJSON_Delete(root);
+            return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "unknown message type");
+        }
+        uint32_t ticket;
+        std::string error;
+        if (!s_manager->openThermRequest(sensor_id, message_type, id, data, ticket, error)) {
+            cJSON_Delete(out); cJSON_Delete(root);
+            return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, error.c_str());
+        }
+        cJSON_AddNumberToObject(out, "ticket", ticket);
+        cJSON_AddStringToObject(out, "status", "queued");
+    } else if (operation == "set_parameter") {
+        const cJSON *attribute = cJSON_GetObjectItemCaseSensitive(root, "attribute");
+        const cJSON *value = cJSON_GetObjectItemCaseSensitive(root, "value");
+        if (!cJSON_IsString(attribute) || !attribute->valuestring || !attribute->valuestring[0] ||
+            !cJSON_IsNumber(value) || !std::isfinite(value->valuedouble)) {
+            cJSON_Delete(out); cJSON_Delete(root);
+            return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "invalid attribute or value");
+        }
+        double actual;
+        std::string error;
+        if (!s_manager->setOpenThermParameter(sensor_id, attribute->valuestring,
+                                              value->valuedouble, actual, error)) {
+            cJSON_Delete(out); cJSON_Delete(root);
+            return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, error.c_str());
+        }
+        cJSON_AddStringToObject(out, "status", "updated");
+        cJSON_AddNumberToObject(out, "value", actual);
+    } else if (operation == "status_flag") {
+        unsigned int bit;
+        const cJSON *value = cJSON_GetObjectItemCaseSensitive(root, "value");
+        if (!json_uint(cJSON_GetObjectItemCaseSensitive(root, "bit"),
+                       OPENTHERM_STATUS_ATTRIBUTE_COUNT - 1, bit) || !cJSON_IsBool(value)) {
+            cJSON_Delete(out); cJSON_Delete(root);
+            return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "invalid flag or value");
+        }
+        uint32_t ticket;
+        std::string error;
+        if (!s_manager->openThermStatus(sensor_id, bit, cJSON_IsTrue(value), ticket, error)) {
+            cJSON_Delete(out); cJSON_Delete(root);
+            return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, error.c_str());
+        }
+        cJSON_AddNumberToObject(out, "ticket", ticket);
+        cJSON_AddStringToObject(out, "status", "queued");
+    } else if (operation == "result") {
+        unsigned int ticket;
+        const cJSON *consume = cJSON_GetObjectItemCaseSensitive(root, "consume");
+        if (!json_uint(cJSON_GetObjectItemCaseSensitive(root, "ticket"), UINT32_MAX, ticket) ||
+            ticket == 0 || (consume && !cJSON_IsBool(consume))) {
+            cJSON_Delete(out); cJSON_Delete(root);
+            return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "invalid ticket");
+        }
+        RawCommandResult result;
+        if (!s_manager->openThermResult(sensor_id, ticket, result, false)) {
+            cJSON_Delete(out); cJSON_Delete(root);
+            return httpd_resp_send_err(req, HTTPD_404_NOT_FOUND, "ticket not found");
+        }
+        cJSON_AddNumberToObject(out, "ticket", ticket);
+        cJSON_AddBoolToObject(out, "complete", result.complete);
+        cJSON_AddStringToObject(out, "status", result.status.c_str());
+        cJSON_AddNumberToObject(out, "request", result.request);
+        if (result.has_response) {
+            cJSON_AddNumberToObject(out, "response", result.response);
+            cJSON_AddNumberToObject(out, "data", result.response & 0xffffu);
+        }
+        if (result.complete && cJSON_IsTrue(consume)) consume_ticket = ticket;
+    } else if (operation == "clear") {
+        size_t count = 0;
+        if (!s_manager->openThermClearResults(sensor_id, count)) {
+            cJSON_Delete(out); cJSON_Delete(root);
+            return httpd_resp_send_err(req, HTTPD_404_NOT_FOUND, "sensor not found");
+        }
+        cJSON_AddNumberToObject(out, "cleared", count);
+    } else {
+        cJSON_Delete(out); cJSON_Delete(root);
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "unknown action");
+    }
+    cJSON_Delete(root);
+    char *json = cJSON_PrintUnformatted(out);
+    cJSON_Delete(out);
+    if (!json) return httpd_resp_send_500(req);
+    httpd_resp_set_type(req, "application/json");
+    esp_err_t err = httpd_resp_sendstr(req, json);
+    cJSON_free(json);
+    if (err == ESP_OK && consume_ticket) {
+        RawCommandResult ignored;
+        s_manager->openThermResult(sensor_id, consume_ticket, ignored, true);
+    }
+    return err;
+}
+
 /* Валидатор имени файла скрипта: базовое имя [A-Za-z0-9_-], ровно один суффикс
    ".lua" в нижнем регистре. Должен совпадать с valid_script_name() в config_store. */
 static bool safe_script_name(const std::string &s) {
@@ -279,6 +408,30 @@ static bool safe_script_name(const std::string &s) {
    Эффект-эндпоинты (/api/effects) указывают на тот же каталог — совместимость. */
 static const char *SCRIPTS_DIR = STORAGE_LITTLEFS_MOUNT_POINT "/scripts";
 static const char *EFFECTS_DIR = STORAGE_LITTLEFS_MOUNT_POINT "/scripts";
+
+static std::string url_decode(const std::string &src) {
+    std::string out;
+    out.reserve(src.size());
+    for (size_t i = 0; i < src.size(); ++i) {
+        if (src[i] == '%' && i + 2 < src.size() &&
+            std::isxdigit((unsigned char)src[i + 1]) &&
+            std::isxdigit((unsigned char)src[i + 2])) {
+            unsigned char hi = std::isdigit((unsigned char)src[i + 1])
+                                   ? src[i + 1] - '0'
+                                   : std::tolower((unsigned char)src[i + 1]) - 'a' + 10;
+            unsigned char lo = std::isdigit((unsigned char)src[i + 2])
+                                   ? src[i + 2] - '0'
+                                   : std::tolower((unsigned char)src[i + 2]) - 'a' + 10;
+            out.push_back(static_cast<char>((hi << 4) | lo));
+            i += 2;
+        } else if (src[i] == '+') {
+            out.push_back(' ');
+        } else {
+            out.push_back(src[i]);
+        }
+    }
+    return out;
+}
 
 static bool script_name_from_req(httpd_req_t *req, std::string &out) {
     char q[192] = {0};
@@ -1687,12 +1840,12 @@ static esp_err_t recorder_config_post_handler(httpd_req_t *req) {
 }
 
 static esp_err_t recorder_config_delete_handler(httpd_req_t *req) {
-    char q[192] = {0};
+    char q[512] = {0};
     std::string sensor, attr;
     if (httpd_req_get_url_query_str(req, q, sizeof(q)) == ESP_OK) {
-        char val[64] = {0};
-        if (httpd_query_key_value(q, "sensor", val, sizeof(val)) == ESP_OK) sensor = val;
-        if (httpd_query_key_value(q, "attr", val, sizeof(val)) == ESP_OK) attr = val;
+        char val[256] = {0};
+        if (httpd_query_key_value(q, "sensor", val, sizeof(val)) == ESP_OK) sensor = url_decode(val);
+        if (httpd_query_key_value(q, "attr", val, sizeof(val)) == ESP_OK) attr = url_decode(val);
     }
     if (sensor.empty() || attr.empty()) {
         httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "need ?sensor=&attr=");
@@ -1718,12 +1871,12 @@ static uint32_t parse_uint_query(httpd_req_t *req, const char *key, uint32_t def
 
 static esp_err_t recorder_data_get_handler(httpd_req_t *req) {
     static constexpr uint32_t MAX_PAGE_SIZE = 256;
-    char q[256] = {0};
+    char q[512] = {0};
     std::string sensor, attr;
     if (httpd_req_get_url_query_str(req, q, sizeof(q)) == ESP_OK) {
-        char val[64] = {0};
-        if (httpd_query_key_value(q, "sensor", val, sizeof(val)) == ESP_OK) sensor = val;
-        if (httpd_query_key_value(q, "attr", val, sizeof(val)) == ESP_OK) attr = val;
+        char val[256] = {0};
+        if (httpd_query_key_value(q, "sensor", val, sizeof(val)) == ESP_OK) sensor = url_decode(val);
+        if (httpd_query_key_value(q, "attr", val, sizeof(val)) == ESP_OK) attr = url_decode(val);
     }
     if (sensor.empty() || attr.empty()) {
         httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "need ?sensor=&attr=");
@@ -1936,11 +2089,20 @@ static esp_err_t backup_post_handler(httpd_req_t *req) {
         char *sj = cJSON_PrintUnformatted(jsens);
         if (sj) {
             SensorSystemConfig cfg;
+            std::string error;
             if (config_store_sensors_from_json(sj, cfg) == ESP_OK &&
+                sensor_manager_validate_opentherm(cfg, error) &&
+                s_manager && s_manager->finishPendingOpenThermState(error) &&
                 config_store_save_sensors(cfg) == ESP_OK) {
-                sensors_ok = true;
-                if (s_manager) s_manager->reload(cfg);
+                if (!s_manager->reload(cfg)) {
+                    s_manager->deferOpenThermApply();
+                    error = "sensor reload failed";
+                } else {
+                    sensors_ok = s_manager->syncOpenThermState(error);
+                }
             }
+            if (!sensors_ok)
+                ESP_LOGE(TAG, "backup sensor apply/state cleanup failed: %s", error.c_str());
             cJSON_free(sj);
         }
     }
@@ -2123,6 +2285,7 @@ static esp_err_t server_start_once(void) {
         {.uri = "/api/virtual",           .method = HTTP_GET,    .handler = virtual_list_handler,    .user_ctx = nullptr},
         {.uri = "/api/virtual",           .method = HTTP_POST,   .handler = virtual_post_handler,    .user_ctx = nullptr},
         {.uri = "/api/control",           .method = HTTP_POST,   .handler = control_post_handler,    .user_ctx = nullptr},
+        {.uri = "/api/opentherm",         .method = HTTP_POST,   .handler = opentherm_post_handler,  .user_ctx = nullptr},
         {.uri = "/api/thermostat",        .method = HTTP_POST,   .handler = thermostat_post_handler, .user_ctx = nullptr},
         {.uri = "/api/pid",               .method = HTTP_POST,   .handler = pid_post_handler,        .user_ctx = nullptr},
         {.uri = "/api/ota",               .method = HTTP_GET,    .handler = ota_status_handler,      .user_ctx = nullptr},
@@ -2188,6 +2351,7 @@ static esp_err_t supported_handler(httpd_req_t *req) {
         {"virtual", "THERMOSTAT_H"}, /* виртуальный термостат с гистерезисом: управляет выходом по температуре */
         {"virtual", "THERMOSTAT_W"}, /* виртуальный термостат погодозависимый: расчет температуры теплоносителя */
         {"virtual", "THERMOSTAT_PID"}, /* виртуальный PID-термостат: плавное управление выходом по температуре */
+        {"opentherm", "OPENTHERM"},
     };
     for (auto &s : items) {
         cJSON *o = cJSON_CreateObject();
@@ -2268,6 +2432,16 @@ static bool float_eq(float a, float b, float eps = 0.001f) {
 
 static bool sensor_values_equal(const SensorConfig &p, const SensorConfig &c)
 {
+    if (p.opentherm_rx_gpio != c.opentherm_rx_gpio ||
+        p.opentherm_tx_gpio != c.opentherm_tx_gpio ||
+        p.opentherm_rx_invert != c.opentherm_rx_invert ||
+        p.opentherm_tx_invert != c.opentherm_tx_invert ||
+        p.opentherm_write_enabled != c.opentherm_write_enabled ||
+        p.opentherm_log != c.opentherm_log ||
+        p.opentherm_immergas_fix != c.opentherm_immergas_fix ||
+        p.opentherm_status_flags != c.opentherm_status_flags ||
+        p.opentherm_status_visible != c.opentherm_status_visible ||
+        p.opentherm_parameters != c.opentherm_parameters) return false;
     if (p.i2c_addr != c.i2c_addr) return false;
     if (p.poll_interval_ms != c.poll_interval_ms) return false;
     if (p.ntc_mode != c.ntc_mode || p.ntc_beta != c.ntc_beta ||
@@ -2369,24 +2543,24 @@ static void log_config_diff(const SensorConfig &p, const SensorConfig &c, const 
     if (p.order != c.order) ESP_LOGW(TAG, "diff %s: order", id);
 }
 
-static bool find_single_changed_sensor(const std::vector<SensorConfig> &prev,
-                                       const std::vector<SensorConfig> &cur,
-                                       std::string &changed_id)
+static int find_single_changed_sensor(const std::vector<SensorConfig> &prev,
+                                      const std::vector<SensorConfig> &cur,
+                                      std::string &changed_id)
 {
     changed_id.clear();
     ESP_LOGI(TAG, "find_single_changed_sensor: prev=%u cur=%u", (unsigned)prev.size(), (unsigned)cur.size());
-    if (prev.size() != cur.size()) return false;
+    if (prev.size() != cur.size()) return -1;
     std::map<std::string, size_t> prev_idx, cur_idx;
     for (size_t i = 0; i < prev.size(); i++) prev_idx[prev[i].id] = i;
     for (size_t i = 0; i < cur.size(); i++) cur_idx[cur[i].id] = i;
     if (prev_idx.size() != cur_idx.size()) {
         ESP_LOGW(TAG, "find_single_changed_sensor: duplicate ids");
-        return false;
+        return -1;
     }
     for (const auto &kv : prev_idx) {
         if (!cur_idx.count(kv.first)) {
             ESP_LOGW(TAG, "find_single_changed_sensor: id %s removed", kv.first.c_str());
-            return false;
+            return -1;
         }
     }
 
@@ -2402,29 +2576,43 @@ static bool find_single_changed_sensor(const std::vector<SensorConfig> &prev,
         log_config_diff(p, c, kv.first.c_str());
         if (!sensor_struct_equal(p, c)) {
             ESP_LOGW(TAG, "find_single_changed_sensor: %s changed struct -> full reload", kv.first.c_str());
-            return false;
+            return -1;
         }
         changed++;
+        if (changed > 1) return -1;
         changed_id = kv.first;
     }
     ESP_LOGI(TAG, "find_single_changed_sensor: changed_count=%d selected='%s'", changed, changed_id.c_str());
     return changed;
 }
 static esp_err_t config_post_handler(httpd_req_t *req) {
-    std::string body = read_body(req);
+    size_t max_body = std::min((size_t)esp_get_free_heap_size() / 4,
+                               heap_caps_get_largest_free_block(MALLOC_CAP_8BIT) / 2);
+    std::string body = read_body(req, max_body);
     SensorSystemConfig cfg;
     if (config_store_sensors_from_json(body, cfg) != ESP_OK) {
         httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "invalid sensor configuration");
         return ESP_FAIL;
     }
+    std::string validation_error;
+    if (!sensor_manager_validate_opentherm(cfg, validation_error)) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, validation_error.c_str());
+        return ESP_FAIL;
+    }
+    if (s_manager && !s_manager->finishPendingOpenThermState(validation_error)) {
+        ESP_LOGE(TAG, "previous sensor apply/state cleanup pending: %s", validation_error.c_str());
+        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, validation_error.c_str());
+        return ESP_FAIL;
+    }
     const std::vector<SensorConfig> previous = s_manager ? s_manager->configs() : std::vector<SensorConfig>{};
+    bool retry_apply = s_manager && s_manager->needsOpenThermApply();
     if (config_store_save_sensors(cfg) != ESP_OK) {
         httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "save failed");
         return ESP_FAIL;
     }
     if (s_manager) {
         std::string changed_id;
-        int changed_count = find_single_changed_sensor(previous, cfg.sensors, changed_id);
+        int changed_count = retry_apply ? -1 : find_single_changed_sensor(previous, cfg.sensors, changed_id);
         if (changed_count == 1 && previous.size() == cfg.sensors.size()) {
             /* Изменился ровно один датчик, без добавления/удаления —
                переинициализируем и опрашиваем только его. */
@@ -2434,12 +2622,18 @@ static esp_err_t config_post_handler(httpd_req_t *req) {
             }
             if (new_cfg && !s_manager->reinitAndPollOne(changed_id, *new_cfg)) {
                 ESP_LOGW(TAG, "config_post: reinitAndPollOne failed for %s", changed_id.c_str());
+                if (new_cfg->driver == "opentherm" && new_cfg->type == "OPENTHERM") {
+                    s_manager->deferOpenThermApply();
+                    httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "sensor reinitialization failed; configuration saved");
+                    return ESP_FAIL;
+                }
             }
         } else if (changed_count != 0 || previous.size() != cfg.sensors.size() || previous.empty()) {
             /* Добавление/удаление датчика, изменение шин или нескольких
                датчиков — полный reload(). changed_count == 0 без смены
                размера означает, что конфиг совпал с текущим. */
             if (!s_manager->reload(cfg)) {
+                s_manager->deferOpenThermApply();
                 httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "sensor reload failed");
                 return ESP_FAIL;
             }
@@ -2462,6 +2656,7 @@ static esp_err_t config_post_handler(httpd_req_t *req) {
             if (apply_config_runtime &&
                 !s_manager->setThermostatRuntime(updated.id, false, false, true, updated.target_temp,
                                                  true, updated.hysteresis)) {
+                s_manager->deferOpenThermApply();
                 httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "thermostat update failed");
                 return ESP_FAIL;
             }
@@ -2477,6 +2672,7 @@ static esp_err_t config_post_handler(httpd_req_t *req) {
             if (apply_config_runtime &&
                 !s_manager->setWeatherThermostatRuntime(updated.id, false, false, true, updated.curve,
                                                         false, false)) {
+                s_manager->deferOpenThermApply();
                 httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "weather thermostat update failed");
                 return ESP_FAIL;
             }
@@ -2496,9 +2692,15 @@ static esp_err_t config_post_handler(httpd_req_t *req) {
                                                     true, updated.pid_out_max,
                                                     true, updated.pid_direction,
                                                     true, updated.pid_mode)) {
+                s_manager->deferOpenThermApply();
                 httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "pid thermostat update failed");
                 return ESP_FAIL;
             }
+        }
+        if (!s_manager->syncOpenThermState(validation_error)) {
+            ESP_LOGE(TAG, "config_post: state cleanup deferred: %s", validation_error.c_str());
+            httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, validation_error.c_str());
+            return ESP_FAIL;
         }
     }
     homed_discovery_request_layout_republish();

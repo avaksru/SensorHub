@@ -89,9 +89,11 @@ static void event_handler(void *, esp_event_base_t, int32_t event_id, void *even
             break;
         case MQTT_EVENT_DATA:
             if (event && event->data && event->data_len > 0 && s_message_cb) {
-                std::string topic(event->topic, event->topic_len);
+                std::string topic;
+                if (event->topic && event->topic_len > 0) topic.assign(event->topic, event->topic_len);
                 std::string payload(event->data, event->data_len);
-                s_message_cb(topic, payload);
+                s_message_cb(topic, payload, event->retain, event->dup,
+                             event->current_data_offset == 0 && event->data_len == event->total_data_len);
             }
             break;
         default:

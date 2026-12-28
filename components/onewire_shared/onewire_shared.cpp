@@ -36,7 +36,8 @@ const OnewireDescriptor *onewire_shared_ensure(const SensorConfig &cfg)
             ESP_LOGW(TAG, "не удалось открыть 1-Wire шину на GPIO %d", cfg.gpio);
             return nullptr;
         }
-        ne.refs = 1;
+        /* Общий инкремент ниже добавит первую ссылку и для новой шины. */
+        ne.refs = 0;
         g_buses[cfg.gpio] = ne;
         it = g_buses.find(cfg.gpio);
     }

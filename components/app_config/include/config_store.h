@@ -4,7 +4,8 @@
 #include "app_config.h"
 #include "esp_err.h"
 
-esp_err_t config_store_load_sensors(SensorSystemConfig &cfg);
+esp_err_t config_store_load_sensors(SensorSystemConfig &cfg, bool preserve_missing = false,
+                                    bool *used_defaults = nullptr);
 esp_err_t config_store_save_sensors(const SensorSystemConfig &cfg);
 
 esp_err_t config_store_load_wifi(WifiConfig &cfg);

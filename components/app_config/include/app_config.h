@@ -4,6 +4,63 @@
 #include <string>
 #include <vector>
 #include <map>
+#include <cstdint>
+#include <cmath>
+
+static constexpr const char *OPENTHERM_STATUS_ATTRIBUTES[] = {
+    "ot-status-heating", "ot-status-hot-water", "ot-status-cooling",
+    "ot-status-outside-compensation", "ot-status-heating2", "ot-status-summer",
+    "ot-status-dhw-block", "ot-status-immergas"
+};
+static constexpr unsigned int OPENTHERM_STATUS_ATTRIBUTE_COUNT = 8;
+
+struct OpenThermParameterConfig {
+    std::string name;
+    unsigned int id = 0;
+    unsigned int read_data = 0;
+    uint32_t interval_ms = 30000;
+    std::string format = "raw16";
+    bool read = true;
+    bool write = false;
+    bool periodic_write = false;
+    double write_value = 0;
+    bool save_state = true;
+
+    bool operator==(const OpenThermParameterConfig &other) const {
+        return name == other.name && id == other.id && read_data == other.read_data &&
+               interval_ms == other.interval_ms && format == other.format &&
+               read == other.read && write == other.write &&
+               periodic_write == other.periodic_write &&
+               write_value == other.write_value && save_state == other.save_state;
+    }
+};
+
+inline bool opentherm_encode_value(const std::string &format, double value, uint16_t &raw) {
+    if (!std::isfinite(value)) return false;
+    if (format == "f8.8") {
+        if (value < -128 || value > 32767.0 / 256.0) return false;
+        raw = static_cast<uint16_t>(static_cast<int32_t>(std::round(value * 256)));
+        return true;
+    }
+    if (std::floor(value) != value) return false;
+    if (format == "s16") {
+        if (value < -32768 || value > 32767) return false;
+        raw = static_cast<uint16_t>(static_cast<int32_t>(value));
+        return true;
+    }
+    if (format != "raw16" && format != "u16" && format != "bytes" && format != "flags")
+        return false;
+    if (value < 0 || value > 65535) return false;
+    raw = static_cast<uint16_t>(value);
+    return true;
+}
+
+inline double opentherm_decode_value(const std::string &format, uint16_t raw) {
+    int32_t signed_raw = raw < 0x8000 ? raw : static_cast<int32_t>(raw) - 65536;
+    if (format == "f8.8") return signed_raw / 256.0;
+    if (format == "s16") return signed_raw;
+    return raw;
+}
 
 struct SensorConfig {
     static constexpr int default_precision = 2;
@@ -118,6 +175,18 @@ struct SensorConfig {
     std::string setpoint_attr;
     std::string room_factor_id;
     std::string room_factor_attr;
+
+    /* OpenTherm uses its own worker and two GPIOs; entries are dynamically sized. */
+    int opentherm_rx_gpio = -1;
+    int opentherm_tx_gpio = -1;
+    bool opentherm_rx_invert = false;
+    bool opentherm_tx_invert = false;
+    bool opentherm_write_enabled = true;
+    bool opentherm_log = false;
+    bool opentherm_immergas_fix = false;
+    unsigned int opentherm_status_flags = 3;
+    unsigned int opentherm_status_visible = 3;   // по умолчанию отображать отопление (бит 0) и ГВС (бит 1)
+    std::vector<OpenThermParameterConfig> opentherm_parameters;
 };
 
 

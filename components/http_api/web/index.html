@@ -114,6 +114,9 @@ main{max-width:1400px;margin:0 auto;padding:16px 18px 44px;display:grid;gap:16px
 .f{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 .f label{display:grid;gap:5px;font-size:.83rem;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--color-shade)}
 .f .w,.f label.sw{grid-column:1/-1}
+#otConfig .ot-pin{min-width:0}
+#otConfig .ot-pin-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:0 8px}
+#otConfig .ot-pin-head .sw{gap:8px;font-size:.83rem}
 input,select{width:100%;min-height:30px;padding:0 8px;border:1px solid var(--border-main);border-radius:var(--border-radius);background:var(--background-main);color:var(--color-main);font:inherit;transition:border-color .15s,box-shadow .15s}
 input:focus,select:focus{outline:0;border-color:var(--color-warning);box-shadow:0 0 0 2px var(--highlight-error)}
 select option{background:var(--background-main);color:var(--color-main)}
@@ -133,11 +136,26 @@ select option{background:var(--background-main);color:var(--color-main)}
 #amodal .sw input:checked+.tk,#smodal .sw input:checked+.tk,#redit .sw input:checked+.tk{background:var(--color-warning)}
 #amodal .sw input:checked+.tk::after,#smodal .sw input:checked+.tk::after,#redit .sw input:checked+.tk::after{left:15px;background:#fff}
 #amodal .sw input:focus-visible+.tk,#smodal .sw input:focus-visible+.tk,#redit .sw input:focus-visible+.tk{outline:2px solid var(--color-warning);outline-offset:2px;box-shadow:none}
+#otConfig .ot-flags{row-gap:0}
+#otConfig .ot-mode-field[hidden]{display:none}
+#otConfig .ot-flag-row{grid-column:1/-1;display:flex;align-items:center}
+#otConfig .ot-flag-visible{display:flex;align-items:center;justify-content:center;flex:none;width:32px;min-height:32px;cursor:pointer}
+#otConfig .ot-flag-visible input{width:16px;height:16px;min-height:0;margin:0;padding:0;accent-color:var(--color-warning)}
+#otConfig .ot-flag-visible input:focus-visible{outline:2px solid var(--color-warning);outline-offset:2px}
+#otConfig .ot-flag-row .sw{flex:1;min-width:0}
+#smodal .ot-flags .sw{min-height:32px}
+@media(pointer:coarse){#smodal .ot-flags .sw,#otConfig .ot-flag-visible{min-height:44px}#otConfig .ot-flag-visible{width:44px}}
 .toggles{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:0 18px;align-items:center}
 .toggles .sw{flex:0 0 100%;min-width:0;font-size:.8rem}
 #smodal .toggles .sw{min-height:40px}
 .tile .sw{display:flex;align-items:center;gap:8px;font-size:.72rem;color:var(--color-highlight);cursor:pointer}
 .tile .sw span{font-size:.72rem}
+.tile .ot-flag-toggle{justify-content:space-between;min-height:32px;font-size:.9rem}
+.tile .ot-flag-toggle span{font-size:inherit;color:var(--color-shade)}
+.tile .ot-flag-toggle small{margin-left:auto;color:var(--color-shade)}
+.tile .ot-flag-toggle input:focus-visible+.tk{outline:2px solid var(--color-warning);outline-offset:2px}
+.tile .ot-flag-toggle input:disabled+.tk,.tile .ot-flag-toggle input[aria-disabled=true]+.tk{opacity:.6}
+@media(pointer:coarse){.tile .ot-flag-toggle{min-height:44px}}
 .act{display:flex;gap:10px;flex-wrap:wrap;margin-top:8px}
 .b{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:30px;padding:0 14px;border:1px solid var(--border-main);border-radius:var(--border-radius);font:inherit;font-size:.93rem;font-weight:600;text-transform:uppercase;color:var(--color-main);cursor:pointer;background:var(--background-shade);transition:.15s}
 .b:hover:enabled{background:var(--background-hover);color:var(--color-highlight)}
@@ -217,6 +235,9 @@ html[data-theme=dark] .tile{background:var(--background-shade)}
 .kv .ord:hover,.kv .prec:hover{color:var(--color-warning)}
 .vinrow{max-width:100%;display:flex;align-items:center;gap:8px}
 .vinrow span.lbl{flex:none;min-width:90px;color:var(--color-shade);font-size:.95rem}
+.ot-target-row label{flex:1 1 0;min-width:0;overflow-wrap:anywhere;color:var(--color-shade)}
+.ot-target-row .vin{flex:1 1 0;min-width:72px}
+@media(pointer:coarse){.ot-target-row input,.ot-target-row button{min-height:44px}.ot-target-row button{min-width:44px}}
 .vin{flex:1;min-width:0;font-size:1.01rem;color:var(--color-main);background:var(--background-shade);padding:5px 9px;border-radius:var(--border-radius);border:1px solid var(--border-main)}
 .vin::placeholder{color:var(--color-shade)}
 .vset{flex:none;border:1px solid var(--border-main);border-radius:var(--border-radius);background:var(--background-shade);color:var(--color-main);font-size:.92rem;font-weight:600;padding:4px 9px;cursor:pointer;transition:.15s}
@@ -312,6 +333,24 @@ body.net-off #tiles{opacity:.55}
       <h2><span>Датчики</span><span class="hs"><button class="b sml" id="sopen">＋ Добавить датчик</button><span class="live"><i></i>live</span></span></h2>
       <div class="me">Клик по названию параметра — единицы измерения · pN — точность телеметрии (0–6 знаков, по умолчанию 2) · 📈 — график и запись истории · ✎ — правка, ✕ — удаление (изменения сохраняются на устройстве сразу)</div>
       <div id="tiles" class="tiles"></div>
+    </article>
+    <article class="card" id="otPanel" hidden>
+      <h2 id="otCommandTitle">OpenTherm: ручной запрос</h2>
+      <p class="me">Данные — 16 бит, при чтении могут содержать индекс. ID 0 передаёт флаги управления даже при чтении. Очередь и ответ котла — разные события.</p>
+      <form id="otCommand" action="/api/opentherm" method="post" aria-labelledby="otCommandTitle">
+        <div class="f">
+          <label for="otDevice">Контроллер<select id="otDevice" name="sensor" required></select></label>
+          <label for="otOperation">Операция<select id="otOperation" name="type"><option value="read">READ-DATA</option><option value="write">WRITE-DATA</option><option value="invalid">INVALID-DATA</option></select></label>
+          <label for="otId">ID (0–255)<input id="otId" name="id" type="number" min="0" max="255" step="1" value="0" required></label>
+          <label for="otData">Данные<input id="otData" name="data" type="number" step="any" value="0" required></label>
+          <label for="otDataFormat">Формат данных<select id="otDataFormat" name="format"><option value="raw16">raw16 (0–65535)</option><option value="f8.8">f8.8</option><option value="s16">s16</option></select></label>
+          <label class="sw" for="otConfirm"><span>Я проверил запись или флаги ID 0</span><input id="otConfirm" type="checkbox"><i class="tk"></i></label>
+        </div>
+        <div class="act"><button class="b" type="submit" id="otSend">Отправить запрос</button><button class="b gh" type="button" id="otClear">Удалить завершённые ответы</button></div>
+      </form>
+      <div class="act"><label for="otTicket">Номер запроса<input id="otTicket" type="number" min="1" max="4294967295" step="1"></label><button class="b gh" type="button" id="otCheck">Проверить ответ</button></div>
+      <p id="otCommandStatus" class="me" role="status" aria-live="polite"></p>
+      <ul id="otResults"></ul>
     </article>
     <article class="card">
       <h2>Резервная копия (сенсоры + скрипты + графики + автоматизации)</h2>
@@ -573,6 +612,44 @@ body.net-off #tiles{opacity:.55}
       <label id="jhmMaxLbl" style="display:none">Диапазон датчика<input id="jhmMax" type="number" value="16"></label>
       <label id="jhmRawLbl" class="sw" style="display:none"><span>Сырое давление (raw)</span><input type="checkbox" id="jhmRaw"><i class="tk"></i></label>
       <label id="jhmSpeedLbl" style="display:none">I2C период, Гц<input id="jhmSpeed" type="number" value="10000"></label>
+      <fieldset id="otConfig" class="w" style="display:none">
+        <legend>OpenTherm</legend>
+        <p class="me" id="otHardwareHelp">Требуется внешний совместимый интерфейс: не подключайте линию котла напрямую к GPIO. OT_RX — вход ESP, OT_TX — выход ESP. Убедитесь, что на линии нет другого master. Флаги ID 0 применяются при запуске.</p>
+        <div class="f">
+          <div class="ot-pin">
+            <div class="ot-pin-head">
+              <label for="otRx" id="otRxName">OT_RX</label>
+              <label class="sw" for="otRxInv"><span id="otRxInvName">Инверсия</span><input id="otRxInv" type="checkbox" aria-labelledby="otRxName otRxInvName"><i class="tk"></i></label>
+            </div>
+            <input id="otRx" type="number" min="0" max="63" step="1" list="gp" required aria-describedby="otHardwareHelp">
+          </div>
+          <div class="ot-pin">
+            <div class="ot-pin-head">
+              <label for="otTx" id="otTxName">OT_TX</label>
+              <label class="sw" for="otTxInv"><span id="otTxInvName">Инверсия</span><input id="otTxInv" type="checkbox" aria-labelledby="otTxName otTxInvName"><i class="tk"></i></label>
+            </div>
+            <input id="otTx" type="number" min="0" max="63" step="1" list="gp" required aria-describedby="otHardwareHelp">
+          </div>
+          <label class="sw" for="otLog"><span>Лог</span><input id="otLog" type="checkbox" aria-describedby="otLogHelp"><i class="tk"></i></label>
+        </div>
+        <p class="warn" id="otWriteDisabled" hidden>Запись запрещена в сохранённой конфигурации. Для включения установите opentherm_write_enabled в true через API или импорт резервной копии.</p>
+        <p class="me" id="otLogHelp">Запросы и ответы OpenTherm в serial-логе и консоли браузера. После сохранения устройство переинициализируется: флаги ID 0 вернутся к заданным, ожидающие запросы будут отменены.</p>
+        <fieldset>
+          <legend>Начальные флаги ID 0 · чекбокс — в карточке</legend>
+          <div class="f ot-flags">
+            <div class="ot-flag-row"><label class="ot-flag-visible"><input id="otHeatingShow" type="checkbox" aria-label="Показывать отопление в карточке"></label><label class="sw" for="otHeating"><span>Отопление</span><input id="otHeating" type="checkbox" checked><i class="tk"></i></label></div>
+            <div class="ot-flag-row"><label class="ot-flag-visible"><input id="otHotWaterShow" type="checkbox" aria-label="Показывать ГВС в карточке"></label><label class="sw" for="otHotWater"><span>ГВС</span><input id="otHotWater" type="checkbox" checked><i class="tk"></i></label></div>
+            <div class="ot-flag-row"><label class="ot-flag-visible"><input id="otCoolingShow" type="checkbox" aria-label="Показывать кондиционер в карточке"></label><label class="sw" for="otCooling"><span>Кондиционер</span><input id="otCooling" type="checkbox"><i class="tk"></i></label></div>
+            <div class="ot-flag-row"><label class="ot-flag-visible"><input id="otOutsideTempShow" type="checkbox" aria-label="Показывать ПЗА котла в карточке"></label><label class="sw" for="otOutsideTemp"><span>ПЗА котла</span><input id="otOutsideTemp" type="checkbox"><i class="tk"></i></label></div>
+            <div class="ot-flag-row"><label class="ot-flag-visible"><input id="otHeating2Show" type="checkbox" aria-label="Показывать БКН в карточке"></label><label class="sw" for="otHeating2"><span>БКН</span><input id="otHeating2" type="checkbox"><i class="tk"></i></label></div>
+            <div class="ot-flag-row"><label class="ot-flag-visible"><input id="otSummerShow" type="checkbox" aria-label="Показывать летний режим в карточке"></label><label class="sw" for="otSummer"><span>Летний режим</span><input id="otSummer" type="checkbox"><i class="tk"></i></label></div>
+            <div class="ot-flag-row"><label class="ot-flag-visible"><input id="otDhwBlockShow" type="checkbox" aria-label="Показывать блокировку ГВС в карточке"></label><label class="sw" for="otDhwBlock"><span>Блокировка ГВС</span><input id="otDhwBlock" type="checkbox"><i class="tk"></i></label></div>
+            <div class="ot-flag-row"><label class="ot-flag-visible"><input id="otImmergasShow" type="checkbox" aria-label="Показывать Immergas в карточке"></label><label class="sw" for="otImmergas"><span>Immergas</span><input id="otImmergas" type="checkbox"><i class="tk"></i></label></div>
+          </div>
+        </fieldset>
+        <div id="otRows"></div>
+        <button type="button" class="b gh" id="otAddRow">＋ Параметр</button>
+      </fieldset>
       <label class="w">Период опроса, мс<input id="int" type="number" value="5000" step="100"></label>
       <label class="w">Единицы измерения (атрибут=единица)<input id="un" placeholder="temperature=°C, humidity=%, pressure=hPa"></label>
       <label id="minLbl" style="display:none">Минимум (HOMEd number)<input id="vmin" type="number" value="-100000" step="any"></label>
@@ -684,6 +761,8 @@ for(const b of $('tabs').children)b.onclick=()=>{
 };
 /* keep both thermostat fields across the two-second telemetry redraws */
 $('tiles').addEventListener('input',e=>{
+  const ot=e.target.closest('.ot-target');
+  if(ot){otTargetDraft.set(otFlagKey(ot.dataset.s,ot.dataset.a),ot.value);return}
   const th=e.target.closest('.th-tgt,.th-hyst');
   if(th){
     const row=th.closest('.vinrow'),id=th.dataset.th;
@@ -738,9 +817,266 @@ document.addEventListener('click',e=>{
    (NTC и ADC — вход АЦП, DS18B20 — линия 1-Wire, PIN — выход, GPIO_IN — вход;
     в web показываются как GPIO_out (relay) и GPIO_in (button) — см. TYPE_NAME) */
 const GPIO_TYPES={NTC:1,ADC:1,DS18B20:1,PIN:1,GPIO_IN:1};
+const OT_FLAG_IDS=['otHeating','otHotWater','otCooling','otOutsideTemp','otHeating2','otSummer','otDhwBlock'];
+const OT_FLAG_ALL=[...OT_FLAG_IDS,'otImmergas'];
+const OT_FLAG_LABELS={'ot-status-heating':'Отопление','ot-status-hot-water':'ГВС','ot-status-cooling':'Кондиционер','ot-status-outside-compensation':'ПЗА котла','ot-status-heating2':'БКН','ot-status-summer':'Летний режим','ot-status-dhw-block':'Блокировка ГВС','ot-status-immergas':'Immergas'};
+const OT_READ_ONLY_LABELS={'ot-ch-active':'CH активно','ot-dhw-active':'ГВС активно','ot-flame':'Пламя','ot-oem-fault-code':'OEM-код ошибки','ot-fault-text':'Ошибка'};
+const otFlagPending=new Map();
+const otTargetDraft=new Map(),otTargetPending=new Set();
+const otFlagKey=(sensor,attr)=>JSON.stringify([sensor,attr]);
+function clearOpenThermDrafts(sensor){
+  if(sensor&&sensor.driver==='opentherm')for(const p of sensor.opentherm_parameters||[])otTargetDraft.delete(otFlagKey(sensor.id,p.name));
+}
+let otRowSequence=0,otWriteEnabled=true;
+function otNumberLimits(format){
+  return format==='f8.8'?{min:-128,max:32767/256,step:'any'}:
+    format==='s16'?{min:-32768,max:32767,step:'1'}:{min:0,max:65535,step:'1'};
+}
+function updateOpenThermRow(row){
+  const writing=row.querySelector('.ot-periodic-write').checked;
+  const value=row.querySelector('.ot-write-value'),limits=otNumberLimits(row.querySelector('.ot-format').value);
+  row.querySelectorAll('.ot-mode-field').forEach(el=>{el.hidden=!writing});
+  value.disabled=!writing;
+  value.min=limits.min;value.max=limits.max;value.step=limits.step;
+  row.querySelector('.ot-periodic-write').setAttribute('aria-expanded',String(writing));
+}
+function addOpenThermRow(p={}){
+  const n=++otRowSequence,el=document.createElement('fieldset');
+  el.className='card ot-row';
+  el.innerHTML=`<legend>Параметр ${n}</legend><div class="f">
+    <label for="otName${n}">Имя атрибута<input id="otName${n}" class="ot-name" maxlength="48" pattern="[A-Za-z0-9_]+" value="${H(p.name||'')}" required spellcheck="false"></label>
+    <label for="otParamId${n}">ID<input id="otParamId${n}" class="ot-id" type="number" min="0" max="255" step="1" value="${H(p.id??0)}" required></label>
+    <label for="otParamData${n}">Данные чтения (raw16)<input id="otParamData${n}" class="ot-data" type="number" min="0" max="65535" step="1" value="${H(p.read_data??0)}" required></label>
+    <label for="otPeriod${n}">Интервал, мс<input id="otPeriod${n}" class="ot-period" type="number" min="100" max="4294967295" step="1" value="${H(p.interval_ms??30000)}" required></label>
+    <label for="otFormat${n}">Формат<select id="otFormat${n}" class="ot-format">${['raw16','u16','s16','f8.8','bytes','flags'].map(f=>`<option value="${f}"${f===(p.format||'raw16')?' selected':''}>${f}</option>`).join('')}</select></label>
+    <label class="sw" for="otPeriodicWrite${n}"><span>Запись</span><input id="otPeriodicWrite${n}" class="ot-periodic-write" type="checkbox" role="switch" aria-controls="otWriteFields${n} otSaveLabel${n}"${p.periodic_write?' checked':''}><i class="tk"></i></label>
+    <div id="otWriteFields${n}" class="ot-mode-field w"><label for="otValue${n}">Значение по умолчанию<input id="otValue${n}" class="ot-write-value" type="number" value="${H(p.write_value??0)}" required></label></div>
+    <label id="otSaveLabel${n}" class="ot-mode-field sw" for="otSaveState${n}"><span>Сохранять состояние</span><input id="otSaveState${n}" class="ot-save-state" type="checkbox"${p.save_state!==false?' checked':''}><i class="tk"></i></label>
+  </div><button type="button" class="b gh ot-remove" aria-label="Удалить параметр ${n}">Удалить параметр ${n}</button>`;
+  $('otRows').appendChild(el);
+  updateOpenThermRow(el);
+}
+function setOpenThermConfig(s){
+  $('otRx').value=s.opentherm_rx_gpio??'';
+  $('otTx').value=s.opentherm_tx_gpio??'';
+  const flags=s.opentherm_status_flags??3;
+  OT_FLAG_IDS.forEach((id,bit)=>{$(id).checked=!!(flags&(1<<bit))});
+  OT_FLAG_ALL.forEach((id,bit)=>{$(id+'Show').checked=!!((s.opentherm_status_visible??0)&(1<<bit))});
+  $('otImmergas').checked=!!s.opentherm_immergas_fix;
+  $('otRxInv').checked=!!s.opentherm_rx_invert;
+  $('otTxInv').checked=!!s.opentherm_tx_invert;
+  otWriteEnabled=s.opentherm_write_enabled!==false;
+  $('otWriteDisabled').hidden=otWriteEnabled;
+  $('otLog').checked=!!s.opentherm_log;
+  $('otRows').replaceChildren();otRowSequence=0;
+  (s.opentherm_parameters||[]).forEach(addOpenThermRow);
+}
+function collectOpenTherm(){
+  const seen=new Set(),rows=[...$('otRows').querySelectorAll('.ot-row')];
+  for(const row of rows){
+    const name=row.querySelector('.ot-name'),v=name.value;
+    const reserved=v==='online'||/_(valid|raw|age_ms|high|low|status)$/.test(v);
+    name.setCustomValidity(reserved?'Это имя зарезервировано':seen.has(v)?'Имена параметров должны быть уникальными':'');
+    seen.add(v);
+    const id=row.querySelector('.ot-id');
+    id.setCustomValidity(row.querySelector('.ot-periodic-write').checked&&+id.value===0?'ID 0 используется для флагов и недоступен для периодической записи':'');
+  }
+  for(const el of $('otConfig').querySelectorAll('input,select')){
+    if(!el.reportValidity())return null;
+  }
+  if(+$('otRx').value===+$('otTx').value){toast('⚠ Вход и выход OpenTherm должны использовать разные GPIO');$('otTx').focus();return null}
+  return {
+    opentherm_rx_gpio:+$('otRx').value,opentherm_tx_gpio:+$('otTx').value,
+    opentherm_rx_invert:$('otRxInv').checked,opentherm_tx_invert:$('otTxInv').checked,
+    opentherm_write_enabled:otWriteEnabled,
+    opentherm_status_flags:OT_FLAG_IDS.reduce((flags,id,bit)=>flags|($(id).checked?1<<bit:0),0),
+    opentherm_status_visible:OT_FLAG_ALL.reduce((flags,id,bit)=>flags|($(id+'Show').checked?1<<bit:0),0),
+    opentherm_immergas_fix:$('otImmergas').checked,
+    opentherm_log:$('otLog').checked,
+    opentherm_parameters:rows.map(row=>({
+      name:row.querySelector('.ot-name').value,id:+row.querySelector('.ot-id').value,
+      read_data:+row.querySelector('.ot-data').value,interval_ms:+row.querySelector('.ot-period').value,
+      format:row.querySelector('.ot-format').value,read:true,
+      write:true,periodic_write:row.querySelector('.ot-periodic-write').checked,
+      write_value:+row.querySelector('.ot-write-value').value,save_state:row.querySelector('.ot-save-state').checked
+    }))
+  };
+}
+$('otAddRow').onclick=()=>addOpenThermRow();
+$('otRows').addEventListener('click',e=>{const b=e.target.closest('.ot-remove');if(b)b.closest('.ot-row').remove()});
+$('otRows').addEventListener('input',e=>{if(e.target.matches('.ot-name,.ot-id'))e.target.setCustomValidity('')});
+
+// OpenTherm parameter ID to format mapping based on common specification
+// ID 0-255, with standard formats for common parameters
+// Based on OpenTherm Protocol Specification v2.2
+const otParameterFormatMap = {
+    // Special and standard IDs
+    '0': 'flags',             // ID 0: control flags (CH/ DHW enable, fault)
+    '1': 'raw16',            // ID 1: heating demand
+    '2': 's16',              // ID 2: flow temperature
+    '3': 's16',              // ID 3: return temperature
+    '4': 'raw16',            // ID 4: outside temperature
+    '5': 's16',              // ID 5: DHW demand
+    '6': 's16',              // ID 6: flow setpoint
+    '7': 's16',              // ID 7: DHW setpoint
+    '8': 'flags',            // ID 8: boiler status
+    '9': 'flags',            // ID 9: pump status
+    '10': 'flags',           // ID 10: error flags
+
+    // Additional standard IDs from OpenTherm spec
+    '11': 'raw16',           // ID 11: (additional)
+    '12': 'raw16',           // ID 12: (additional)
+    '13': 'raw16',           // ID 13: (additional)
+    '14': 'raw16',           // ID 14: (additional)
+    '15': 'raw16',           // ID 15: (additional)
+
+    // Manufacturer-specific and test area (128-255)
+    // Default: raw16 for IDs 128-255
+
+    // Specific parameter IDs from common OpenTherm implementations:
+    '20': 'raw16',           // ID 20: (additional)
+    '21': 'raw16',           // ID 21: (additional)
+    '22': 'raw16',           // ID 22: (additional)
+    '23': 'raw16',           // ID 23: (additional)
+    '24': 'raw16',           // ID 24: (additional)
+    '25': 's16',             // ID 25: current heating temperature
+    '26': 's16',             // ID 26: current GW temperature
+    '27': 's16',             // ID 27: outdoor temperature from boiler sensor
+    '28': 's16',             // ID 28: current return temperature
+    '29': 's16',             // ID 29: current temperature in solar collector boiler
+    '30': 's16',             // ID 30: current temperature in solar circuit
+    '31': 's16',             // ID 31: current temperature in 2nd heating circuit (BCN)
+    '32': 's16',             // ID 32: current temperature in 2nd GW circuit
+    '33': 's16',             // ID 33: current exhaust gas temperature of boiler
+    '35': 'u16',             // ID 35: fan speed
+    '56': 's16',             // ID 56: target temperature for GW
+    '57': 's16',             // ID 57: max allowed temperature for heating
+    '58': 'u16',             // ID 58: number of used curve of built-in outdoor reset controller
+    '100': 's16',            // ID 100: room temperature from boiler sensor
+    '115': 'flags',          // ID 115: OEM diagnostic code / boiler error code
+    '116': 'u16',            // ID 116: burner starts (count)
+    '117': 'u16',            // ID 117: CH pump starts (count)
+    '118': 'u16',            // ID 118: DHW pump/valve starts (count)
+    '119': 'u16',            // ID 119: DHW burner starts (count)
+    '120': 'u16',            // ID 120: burner operation hours
+    '121': 'u16',            // ID 121: CH pump operation hours
+    '122': 'u16',            // ID 122: DHW pump/valve operation hours
+    '123': 'u16',            // ID 123: DHW burner operation hours
+};
+// ID 128-255: manufacturer-specific - default to raw16
+// Default: raw16
+
+// Get recommended format for a given ID
+function getRecommendedFormat(id) {
+    if (otParameterFormatMap[String(id)]) {
+        return otParameterFormatMap[String(id)];
+    }
+    if (id >= 128 && id <= 255) {
+        return 'raw16'; // manufacturer-specific
+    }
+    return 'raw16'; // default
+}
+
+// Apply format suggestion when ID changes (for dynamic parameter rows)
+document.addEventListener('input', function(e) {
+    if (!e.target.matches('.ot-id')) return;
+    const row = e.target.closest('.ot-row');
+    if (!row) return;
+    const formatSelect = row.querySelector('.ot-format');
+    if (!formatSelect) return;
+    const id = +e.target.value;
+    const recommended = getRecommendedFormat(id);
+    Array.from(formatSelect.options).forEach(option => {
+        if (option.value === recommended) {
+            option.selected = true;
+            option.setAttribute('data-suggested', 'true');
+        } else {
+            option.removeAttribute('data-suggested');
+        }
+    });
+});
+$('otRows').addEventListener('change',e=>{
+  if(e.target.matches('.ot-periodic-write,.ot-format')){
+    const row=e.target.closest('.ot-row');row.querySelector('.ot-id').setCustomValidity('');updateOpenThermRow(row);
+  }
+});
+
+function syncOpenThermDevices(){
+  const devices=cfg.sensors.filter(s=>s.driver==='opentherm'&&s.type==='OPENTHERM');
+  $('otPanel').hidden=devices.length===0;
+  const options=devices.map(s=>`<option value="${H(s.id)}">${H(s.id)}</option>`).join('');
+  if($('otDevice').innerHTML!==options){
+    const selected=$('otDevice').value;
+    $('otDevice').innerHTML=options;
+    if(devices.some(s=>s.id===selected))$('otDevice').value=selected;
+  }
+}
+async function postOpenTherm(payload){
+  try{
+    const response=await fetch('/api/opentherm',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+    if(!response.ok)throw new Error((await response.text())||('HTTP '+response.status));
+    return await response.json();
+  }catch(error){$('otCommandStatus').textContent='Ошибка: '+error.message;return null}
+}
+function openThermRaw(value,format){
+  if(!Number.isFinite(value))return null;
+  if(format==='f8.8'){
+    if(value< -128||value>32767/256)return null;
+    return (value<0?-Math.round(-value*256):Math.round(value*256))&65535;
+  }
+  if(!Number.isInteger(value))return null;
+  if(format==='s16')return value>=-32768&&value<=32767?value&65535:null;
+  return value>=0&&value<=65535?value:null;
+}
+async function showOpenThermResult(sensor,ticket,item){
+  for(let attempt=0;attempt<120;attempt++){
+    const result=await postOpenTherm({sensor,action:'result',ticket,consume:true});
+    if(!result){item.textContent='Запрос #'+ticket+': ответ недоступен; его можно проверить по номеру.';return null}
+    if(result.complete){
+      let text='Запрос #'+ticket+': '+result.status;
+      if(result.data!==undefined){
+        const signed=result.data>=32768?result.data-65536:result.data;
+        text+=' · raw='+result.data+' (0x'+result.data.toString(16).toUpperCase().padStart(4,'0')+') · s16='+signed+' · f8.8='+num(signed/256,4);
+      }
+      item.textContent=text;
+      if($('otTicket').value===String(ticket)&&$('otDevice').value===sensor)$('otCommandStatus').textContent=text;
+      return result;
+    }
+    await sl(500);
+  }
+  item.textContent='Запрос #'+ticket+': ещё ожидается; проверьте ответ по номеру.';
+  return null;
+}
+$('otCommand').addEventListener('submit',async e=>{
+  e.preventDefault();
+  const sensor=$('otDevice').value,type=$('otOperation').value,id=+$('otId').value;
+  const data=openThermRaw(+$('otData').value,$('otDataFormat').value);
+  if(data===null){$('otData').setCustomValidity('Укажите значение в диапазоне выбранного формата');$('otData').reportValidity();return}
+  if((type!=='read'||id===0)&&!$('otConfirm').checked){$('otCommandStatus').textContent='Подтвердите проверку записи или флагов ID 0.';$('otConfirm').focus();return}
+  $('otSend').disabled=true;
+  const result=await postOpenTherm({sensor,action:'request',type,id,data});
+  $('otSend').disabled=false;
+  if(!result)return;
+  $('otConfirm').checked=false;
+  $('otTicket').value=result.ticket;
+  $('otCommandStatus').textContent='Запрос #'+result.ticket+' поставлен в очередь; ответ ещё не получен.';
+  const item=document.createElement('li');item.textContent='Запрос #'+result.ticket+': в очереди';$('otResults').prepend(item);
+  showOpenThermResult(sensor,result.ticket,item);
+});
+$('otData').addEventListener('input',()=>{ $('otData').setCustomValidity('') });
+$('otDataFormat').addEventListener('change',()=>{ $('otData').setCustomValidity('') });
+$('otCheck').onclick=()=>{
+  if(!$('otTicket').reportValidity()||!$('otTicket').value)return;
+  const item=document.createElement('li');item.textContent='Проверка запроса #'+$('otTicket').value;$('otResults').prepend(item);
+  showOpenThermResult($('otDevice').value,+$('otTicket').value,item);
+};
+$('otClear').onclick=async()=>{
+  const result=await postOpenTherm({sensor:$('otDevice').value,action:'clear'});
+  if(result)$('otCommandStatus').textContent='Удалено завершённых ответов: '+result.cleared;
+};
 /* Отображаемые имена типов в web: в конфигурации внутреннее значение PIN/GPIO_IN не меняется */
 const TYPE_NAME={PIN:'GPIO_out (relay)',GPIO_IN:'GPIO_in (button)',INPUT:'ввод (переменная)',SWITCH:'переключатель (без GPIO)',THERMOSTAT_H:'термостат (гистерезис)',THERMOSTAT_W:'термостат (погодозависимый)',THERMOSTAT_PID:'термостат (PID)'};
-const DEVICE_NAME={ESP_TEMP:'Температура ESP',ADC:'Аналоговый вход (ADC)',PIN:'Цифровой выход (GPIO)',GPIO_IN:'Цифровой вход (GPIO)',INPUT:'Переменная',SWITCH:'Переключатель',THERMOSTAT_H:'Термостат с гистерезисом',THERMOSTAT_W:'Погодозависимый термостат',THERMOSTAT_PID:'PID-термостат',SCRIPT:'Датчик на Lua'};
+const DEVICE_NAME={ESP_TEMP:'Температура ESP',ADC:'Аналоговый вход (ADC)',PIN:'Цифровой выход (GPIO)',GPIO_IN:'Цифровой вход (GPIO)',INPUT:'Переменная',SWITCH:'Переключатель',THERMOSTAT_H:'Термостат с гистерезисом',THERMOSTAT_W:'Погодозависимый термостат',THERMOSTAT_PID:'PID-термостат',SCRIPT:'Датчик на Lua',OPENTHERM:'OpenTherm master'};
 const DEVICE_MEASUREMENTS={
   BME280:'температура (°C), влажность (%), давление (hPa)',
   AHT20:'температура (°C), влажность (%)',
@@ -758,7 +1094,7 @@ const DEVICE_CATEGORIES=[
   {id:'sensors',name:'Датчики',types:['BME280','AHT20','SHT3x','SHT4x','SCD40','SCD41','JHM1200','DS18B20','NTC','ESP_TEMP']},
   {id:'io',name:'Входы и выходы',types:['ADC','GPIO_IN','PIN']},
   {id:'virtual',name:'Виртуальные элементы',types:['INPUT','SWITCH']},
-  {id:'thermostats',name:'Термостаты',types:['THERMOSTAT_H','THERMOSTAT_PID','THERMOSTAT_W']},
+  {id:'thermostats',name:'Термостаты',types:['THERMOSTAT_H','THERMOSTAT_PID','THERMOSTAT_W','OPENTHERM']},
   {id:'scripts',name:'Скрипты',types:['SCRIPT']},
   {id:'other',name:'Прочее',types:[]}
 ];
@@ -795,10 +1131,11 @@ function setDeviceCategories(preferred){
 }
 /* Видимость полей формы: I2C-шина / пин GPIO / NTC-параметры / скрипт */
 function updVis(){
-  const isLua=$('drv').value==='lua',isVirt=$('drv').value==='virtual',onchip=$('drv').value==='builtin',isJhm=$('drv').value==='jhm1200',t=$('typ').value;
+  const isLua=$('drv').value==='lua',isVirt=$('drv').value==='virtual',onchip=$('drv').value==='builtin',isJhm=$('drv').value==='jhm1200',isOt=$('drv').value==='opentherm',t=$('typ').value;
   const useGpio=!!GPIO_TYPES[t],isNtc=t==='NTC',isDs=t==='DS18B20',isPin=t==='PIN',isIn=t==='GPIO_IN',isJhmT=t==='JHM1200';
   /* JHM1200: software I2C на любых GPIO — шина скрыта, SDA/SCL/адрес нужны. Для остальных I2C-датчиков показываем всё, кроме встроенных/Lua/вирт/GPIO. */
-  const i2cOk=isJhm||(!onchip&&!isLua&&!isVirt&&!useGpio);
+  const i2cOk=isJhm||(!onchip&&!isLua&&!isVirt&&!isOt&&!useGpio);
+  $('otConfig').style.display=isOt?'':'none';
   $('bus').disabled=!isJhm;$('bus').parentElement.style.display=isJhm?'':'none';
   ['addr','sda','scl'].forEach(x=>{$(x).disabled=!i2cOk;$(x).parentElement.style.display=i2cOk?'':'none'});
   $('gpinLbl').style.display=useGpio?'grid':'none';
@@ -946,7 +1283,8 @@ async function bootSensors(){
 let editI=-1;
 /* деталь-описание в зависимости от типа: Lua-скрипт / виртуальный / пин GPIO / чип / I2C */
 function det(s){
-  return s.driver==='lua'?`скрипт: ${H(s.script||(s.id+'.lua'))}`
+  return s.driver==='opentherm'?`OpenTherm · RX ${H(s.opentherm_rx_gpio)} · TX ${H(s.opentherm_tx_gpio)} · параметров ${(s.opentherm_parameters||[]).length}`
+    :s.driver==='lua'?`скрипт: ${H(s.script||(s.id+'.lua'))}`
     :s.driver==='virtual'?(s.type==='INPUT'
       ?`программная переменная без GPIO${s.persist?' · сохраняется после перезагрузки':' · без сохранения (сброс)'} · чтение в Lua: virtual_get('${H(s.id)}')`
       :s.type==='THERMOSTAT_H'
@@ -981,8 +1319,10 @@ function sensorHint(s,i){
   return `<span class="hint-wrap"><button type="button" class="hint-btn" aria-label="Информация о сенсоре" aria-describedby="hint-${i}">?</button><div id="hint-${i}" class="sensor-hint" role="tooltip">${main}${lua?'<br><br>'+lua:''}</div></span>`;
 }
 function render(){
+  syncOpenThermDevices();
   const T=$('tiles');
   const af=document.activeElement;
+  const flagFocus=af&&af.classList.contains('ot-flag-control')&&T.contains(af)?{sensor:af.dataset.s,attr:af.dataset.a}:null;
   const row=af&&af.classList.contains('vin')&&T.contains(af)?af.closest('.vinrow'):null;
   const tile=row&&row.closest('.tile');
   const template=document.createElement('template');
@@ -1063,12 +1403,42 @@ function render(){
          остальные — следом в алфавитном (сервер отдаёт атрибуты в порядке std::map);
          кнопка «⇑» на строке поднимает атрибут наверх (pushTop) */
       const ord=Array.isArray(s.order)?s.order:[];
-      const es=[...Object.entries(tele[s.id]||{})].sort((p,q)=>(ord.indexOf(p[0])<0?99:ord.indexOf(p[0]))-(ord.indexOf(q[0])<0?99:ord.indexOf(q[0])));
+      let es=[...Object.entries(tele[s.id]||{})];
+      if(s.driver==='opentherm'&&s.type==='OPENTHERM'){
+        for(const p of s.opentherm_parameters||[])if(p.periodic_write&&!es.some(([a])=>a===p.name))es.push([p.name,undefined]);
+        const periodicNames=new Set((s.opentherm_parameters||[]).filter(p=>p.periodic_write).map(p=>p.name));
+        es=es.filter(([a])=>{
+          if(a.endsWith('_valid'))return false;
+          if((a.endsWith('_raw')||a.endsWith('_status'))&&periodicNames.has(a.replace(/_(raw|status)$/,'')))return false;
+          return true;
+        });
+      }
+      es.sort((p,q)=>(ord.indexOf(p[0])<0?99:ord.indexOf(p[0]))-(ord.indexOf(q[0])<0?99:ord.indexOf(q[0])));
       if(!es.length)body='<div class="empty sm">— нет данных —</div>';
       else body=es.map(([a,v],j)=>{
+        const otParam=s.driver==='opentherm'&&s.type==='OPENTHERM'&&(s.opentherm_parameters||[]).find(p=>p.periodic_write&&p.name===a);
+        if(otParam){
+          const key=otFlagKey(s.id,a),limits=otNumberLimits(otParam.format);
+          const val=otTargetDraft.has(key)?otTargetDraft.get(key):(typeof v==='number'&&Number.isFinite(v)?v:'');
+          const disabled=s.opentherm_write_enabled===false,pending=otTargetPending.has(key),id='otTarget'+i+'-'+j;
+          return '<div class="kv vinrow ot-target-row"><label for="'+id+'">'+H(a)+'</label><input id="'+id+'" class="vin ot-target" data-s="'+H(s.id)+'" data-a="'+H(a)+'" type="number" min="'+limits.min+'" max="'+limits.max+'" step="'+limits.step+'" value="'+H(val)+'" required'+(disabled?' disabled title="Запись запрещена"':'')+'><button type="button" class="vset ot-target-set" data-s="'+H(s.id)+'" data-a="'+H(a)+'" aria-label="'+(pending?'Ожидание: ':'Применить ')+H(a)+'" title="'+(pending?'Ожидание':'Применить')+'"'+(disabled||pending?' disabled':'')+'>'+(pending?'…':'✔')+'</button></div>';
+        }
+        if(s.driver==='opentherm'&&s.type==='OPENTHERM'&&Object.prototype.hasOwnProperty.call(OT_FLAG_LABELS,a)){
+          const key=otFlagKey(s.id,a),pending=otFlagPending.has(key),checked=pending?otFlagPending.get(key):!!v;
+          const disabled=s.opentherm_write_enabled===false;
+          return '<label class="ot-flag-toggle sw"><span>'+H(OT_FLAG_LABELS[a])+'</span>'+(pending?'<small>ожидание</small>':'')+'<input type="checkbox" role="switch" class="ot-flag-control" data-s="'+H(s.id)+'" data-a="'+H(a)+'"'+(checked?' checked':'')+(disabled?' disabled title="Запись запрещена"':pending?' aria-disabled="true" title="Ожидание ответа"':'')+'><i class="tk"></i></label>';
+        }
+        // Для OpenTherm read-only индикаторов используем человекочитаемую подпись
+        let displayName=a;
+        if(s.driver==='opentherm'&&s.type==='OPENTHERM'&&Object.prototype.hasOwnProperty.call(OT_READ_ONLY_LABELS,a)){
+          displayName=OT_READ_ONLY_LABELS[a];
+        }
+        if(s.driver==='opentherm'&&s.type==='OPENTHERM'&&a.endsWith('_status')){
+          displayName=a.slice(0,-7);
+        }
         const un=typeof v==='number'?(uo[a]?' '+H(uo[a]):''):'';
         const chartable=typeof v==='number';
-        return '<div class="kv"><span data-u data-s="'+H(s.id)+'" data-a="'+H(a)+'" title="Клик — задать единицы измерения">'+H(a)+'</span><b>'+(chartable?num(v,precisionFor(s,a)):H(v))+un+(chartable?precisionButton(s,a):'')+(es.length>1?'<button class="ord" data-top="1" data-s="'+H(s.id)+'" data-a="'+H(a)+'" title="Клик — показать атрибут первым">⇑</button>':'')+(chartable?'<button class="chart" data-s="'+H(s.id)+'" data-a="'+H(a)+'" title="График и запись истории">📈</button>':'')+'</b></div>'+(j===0&&chartable?'<canvas data-s="'+H(s.id)+'·'+H(a)+'"></canvas>':'');
+        return '<div class="kv"><span data-u data-s="'+H(s.id)+'" data-a="'+H(a)+'" title="Клик — задать единицы измерения">'+H(displayName)+'</span><b>'+(chartable?num(v,precisionFor(s,a)):H(v))+un+(chartable?precisionButton(s,a):'')+(es.length>1?'<button class="ord" data-top="1" data-s="'+H(s.id)+'" data-a="'+H(a)+'" title="Клик — показать атрибут первым">⇑</button>':'')+(chartable?'<button class="chart" data-s="'+H(s.id)+'" data-a="'+H(a)+'" title="График и запись истории">📈</button>':'')+'</b></div>'+(j===0&&chartable?'<canvas data-s="'+H(s.id)+'·'+H(a)+'"></canvas>':'');
       }).join('');
     }
     return `<div class="tile${i===editI?' editing':''}" data-sensor-id="${H(s.id)}" data-sensor-type="${H(s.driver+'|'+s.type)}"><h4><span class="ti"><span class="nm">${H(s.id)}</span>${sensorHint(s,i)}</span>${ctlBtn(s.id,tele)}<span class="btns"><button class="edt" data-i="${i}" title="Редактировать">✎</button><button class="del" data-i="${i}" title="Удалить">✕</button></span></h4>${body}</div>`;
@@ -1077,8 +1447,12 @@ function render(){
   const nextRow=nextTile&&nextTile.children[Array.prototype.indexOf.call(tile.children,row)];
   if(tile&&nextTile&&nextRow&&tile.dataset.sensorId===nextTile.dataset.sensorId&&
      tile.dataset.sensorType===nextTile.dataset.sensorType&&row.className===nextRow.className&&
-     Array.from(nextRow.querySelectorAll('input.vin')).some(input=>input.className===af.className)){
+     Array.from(nextRow.querySelectorAll('input.vin')).some(input=>input.className===af.className&&(!af.classList.contains('ot-target')||(input.dataset.s===af.dataset.s&&input.dataset.a===af.dataset.a)))){
     /* Не отсоединяем редактируемое поле: это сохраняет выделение и незавершённый ввод type=number. */
+    if(af.classList.contains('ot-target')){
+      const current=row.querySelector('.ot-target-set'),next=nextRow.querySelector('.ot-target-set');
+      if(current&&next)current.replaceWith(next);
+    }
     const replaceSiblings=(parent,nextParent,keep,nextKeep)=>{
       for(const child of Array.from(parent.childNodes))if(child!==keep)child.remove();
       let before=true;
@@ -1093,6 +1467,53 @@ function render(){
   }else{
     T.replaceChildren(template.content);
   }
+  if(flagFocus){
+    const next=[...T.querySelectorAll('.ot-flag-control')].find(el=>el.dataset.s===flagFocus.sensor&&el.dataset.a===flagFocus.attr);
+    if(next&&!next.disabled)next.focus({preventScroll:true});
+  }
+}
+$('tiles').addEventListener('change',async e=>{
+  const control=e.target.closest('.ot-flag-control');
+  if(!control)return;
+  const sensor=control.dataset.s,attr=control.dataset.a,bit=Object.keys(OT_FLAG_LABELS).indexOf(attr);
+  if(bit<0){toast('⚠ Неизвестный флаг OpenTherm');return}
+  const key=otFlagKey(sensor,attr),value=control.checked;
+  if(otFlagPending.has(key)){control.checked=otFlagPending.get(key);return}
+  otFlagPending.set(key,value);render();
+  const queued=await postOpenTherm({sensor,action:'status_flag',bit,value});
+  if(queued){
+    const item=document.createElement('li');
+    item.textContent='Запрос #'+queued.ticket+': в очереди';$('otResults').prepend(item);
+    const result=await showOpenThermResult(sensor,queued.ticket,item);
+    if(!result)toast('⚠ Ответ OpenTherm недоступен; проверьте запрос #'+queued.ticket);
+    else if(result.status!=='read_ack')toast('⚠ OpenTherm: '+result.status+'; проверьте связь с котлом');
+    else toast('✔ OpenTherm: ответ котла получен');
+  }else toast('⚠ Не удалось изменить флаг: '+$('otCommandStatus').textContent);
+  otFlagPending.delete(key);
+  await loadTele();
+});
+async function setOpenThermTarget(button){
+  const input=button.closest('.ot-target-row').querySelector('.ot-target');
+  if(!input.reportValidity())return;
+  const sensor=button.dataset.s,attribute=button.dataset.a,key=otFlagKey(sensor,attribute),value=input.valueAsNumber;
+  const device=cfg.sensors.find(s=>s.id===sensor);
+  const param=device&&(device.opentherm_parameters||[]).find(p=>p.name===attribute&&p.periodic_write);
+  if(!param||openThermRaw(value,param.format)===null){toast('⚠ Недопустимое значение OpenTherm');return}
+  if(otTargetPending.has(key))return;
+  const draft=input.value;
+  otTargetPending.add(key);render();
+  const result=await postOpenTherm({sensor,action:'set_parameter',attribute,value});
+  otTargetPending.delete(key);
+  if(!result){toast('⚠ Не удалось установить значение: '+$('otCommandStatus').textContent);render();return}
+  const refreshed=await loadTele();
+  if(refreshed&&otTargetDraft.get(key)===draft){
+    otTargetDraft.delete(key);
+    const active=document.activeElement,actual=(tele[sensor]||{})[attribute];
+    if(active&&active.classList.contains('ot-target')&&otFlagKey(active.dataset.s,active.dataset.a)===key&&
+       Number.isFinite(actual))active.value=String(actual);
+    render();
+  }
+  toast(refreshed?'✔ Значение задано для периодической записи':'⚠ Значение задано, но обновить телеметрию не удалось');
 }
 /* Скан I2C-шины по полям формы (шина/SDA/SCL): POST /api/i2c/scan.
    Один найденный адрес — подставляется и возвращается; несколько — перечень
@@ -1122,7 +1543,7 @@ async function formSensor(){
   if(!$('drv').value||!$('typ').value){toast('⚠ Выберите устройство');return null}
   /* I2C-датчик с пустым Адресом: запускаем скан шины (шина/SDA/SCL — из полей формы) */
   const drvV=$('drv').value,typV=$('typ').value;
-  const isI2c=drvV!=='builtin'&&drvV!=='lua'&&drvV!=='virtual'&&!GPIO_TYPES[typV];
+  const isI2c=drvV!=='builtin'&&drvV!=='lua'&&drvV!=='virtual'&&drvV!=='opentherm'&&!GPIO_TYPES[typV];
   if(isI2c&&!$('addr').value.trim()){
     const found=await i2cScanDo();
     if(!found)return null;
@@ -1140,6 +1561,10 @@ async function formSensor(){
   }
   const o={id,driver:drvV,type:typV,bus:$('bus').value,sda_gpio:+$('sda').value||21,scl_gpio:+$('scl').value||22,i2c_addr:addrV,poll_interval_ms:+$('int').value||5000,homed_discovery:$('homed').checked};
   const original=editI>=0?cfg.sensors[editI]:null;
+  if(drvV==='opentherm'){
+    const ot=collectOpenTherm();if(!ot)return null;
+    Object.assign(o,ot);
+  }
   if(original&&original.precision)o.precision={...original.precision};
   if(GPIO_TYPES[o.type]){
     const g=Math.floor(+$('gpin').value);
@@ -1274,8 +1699,10 @@ $('add').onclick=async()=>{
   const o=await formSensor();if(!o)return;
   if(cfg.sensors.some((s,i)=>i!==editI&&s.id===o.id))return toast('⚠ Датчик с таким ID уже есть');
   const wasEdit=editI>=0;
+  const previous=wasEdit?cfg.sensors[editI]:null;
   if(wasEdit)cfg.sensors[editI]=o;else cfg.sensors.push(o);
   if(!await pushConfig())return;
+  clearOpenThermDrafts(previous);clearOpenThermDrafts(o);
   exitEdit();render();
   toast(wasEdit?'✔ Изменено':'✔ Добавлено');
 };
@@ -1304,6 +1731,7 @@ function startEdit(i){
   $('jhmMax').value=Number.isFinite(s.max_val)?s.max_val:16;
   $('jhmRaw').checked=!!s.raw_mode;
   $('jhmSpeed').value=Number.isFinite(s.i2c_speed_hz)?s.i2c_speed_hz:10000;
+  setOpenThermConfig(s.driver==='opentherm'?s:{});
   $('int').value=s.poll_interval_ms;
   $('prst').checked=!!s.persist;
   $('homed').checked=!!s.homed_discovery;
@@ -1356,7 +1784,7 @@ function cancelForm(){if(editI>=0)exitEdit();closeForm()}
 $('ecancel').onclick=cancelForm;
 $('sx').onclick=cancelForm;
 /* новый датчик: ID/адрес пустые, «Сохранять состояние» — по умолчанию включён, Discovery HOMEd — выключен */
-$('sopen').onclick=()=>{if(editI>=0)exitEdit();const selected=sup.find(s=>s.backend===$('drv').value&&s.type===$('typ').value)||sup.find(s=>s.type===$('typ').value);setDeviceCategories(selected);$('sid').value='';$('addr').value='';$('prst').checked=true;$('homed').checked=false;$('vmin').value=-100000;$('vmax').value=100000;$('vstep').value=1;$('thTgt').value=22;$('thHyst').value=1;$('thSens').value='';$('thAct').value='';$('pidSet').value=22;$('pidKp').value=10;$('pidKi').value=0.02;$('pidKd').value=8;$('pidMin').value=0;$('pidMax').value=100;$('pidDir').value='0';$('pidMode').value='0';$('pidTuner').checked=false;$('pidTunerType').value='0';$('pidSens').value='';$('pidAct').value='';updVis();openForm();$('sid').focus()};
+$('sopen').onclick=()=>{if(editI>=0)exitEdit();const selected=sup.find(s=>s.backend===$('drv').value&&s.type===$('typ').value)||sup.find(s=>s.type===$('typ').value);setDeviceCategories(selected);setOpenThermConfig({});$('sid').value='';$('addr').value='';$('prst').checked=true;$('homed').checked=false;$('vmin').value=-100000;$('vmax').value=100000;$('vstep').value=1;$('thTgt').value=22;$('thHyst').value=1;$('thSens').value='';$('thAct').value='';$('pidSet').value=22;$('pidKp').value=10;$('pidKi').value=0.02;$('pidKd').value=8;$('pidMin').value=0;$('pidMax').value=100;$('pidDir').value='0';$('pidMode').value='0';$('pidTuner').checked=false;$('pidTunerType').value='0';$('pidSens').value='';$('pidAct').value='';updVis();openForm();$('sid').focus()};
 $('smodal').onclick=e=>{if(e.target===$('smodal'))cancelForm()};
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&$('smodal').classList.contains('on'))cancelForm()});
 /* удаление карточки: POST /api/config сразу (двойной клик — подтверждение, как у скриптов) */
@@ -1366,12 +1794,13 @@ async function delSensor(i){
   if(editI>=0)exitEdit();        /* индексы съезжают — редактирование безопаснее завершить */
   cfg.sensors.splice(i,1);
   if(!await pushConfig())return;
+  clearOpenThermDrafts(s);
   render();
   toast('✔ Удалено');
 }
 /* --- WiFi --- */
 let wifiConnected=false,wifiUptime=0,mqttConnected=false,mqttUptime=0;
-async function wifiLoad(){wb=await api('/api/wifi')||{};$('wssid').value=wb.ssid||'';$('whost').value=wb.hostname||'SensorHUB';$('wbssid').value=wb.bssid||''}
+async function wifiLoad(){wb=await api('/api/wifi')||{};$('wssid').value=wb.ssid||'';$('whost').value=(wb.hostname&&wb.hostname!=''&&wb.hostname!='SensorHUB'?wb.hostname:'SensorHUB+$('mcid').value);$('wbssid').value=wb.bssid||''}
 async function wifiStat(){
   const s=await api('/api/wifi/status');if(!s)return;
   const ok=!!s.sta_connected;
@@ -1487,6 +1916,7 @@ async function loadTele(){
   }
   render();
   draw();
+  return !!nextTele;
 }
 function draw(){
   const ac=getComputedStyle(document.documentElement).getPropertyValue('--color-warning').trim();
@@ -1506,6 +1936,8 @@ function draw(){
 }
 /* клики по карточкам датчиков: удаление ✕ / правка ✎ / тумблер / единицы по клику на параметр */
 $('tiles').onclick=e=>{
+  const ot=e.target.closest('.ot-target-set');
+  if(ot){setOpenThermTarget(ot);return}
   const del=e.target.closest('.del');
   if(del){
     const i=+del.dataset.i,s=cfg.sensors[i];if(!s)return;
@@ -1640,6 +2072,9 @@ async function vsave(id,val){
 }
 /* Enter в поле ввода виртуального элемента — тоже запись */
 $('tiles').addEventListener('keydown',e=>{
+  if(e.target.matches('.ot-target')&&e.key==='Enter'&&!e.isComposing){
+    e.preventDefault();e.target.closest('.ot-target-row').querySelector('.ot-target-set').click();return
+  }
   const th=e.target.closest('.th-tgt,.th-hyst');
   if(th&&e.key==='Enter'){
     e.preventDefault();

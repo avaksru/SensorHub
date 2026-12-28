@@ -71,6 +71,32 @@ static cJSON *sensor_to_json(const SensorConfig &s) {
         for (auto &a : s.order) cJSON_AddItemToArray(ord, cJSON_CreateString(a.c_str()));
     }
     if (s.homed_discovery) cJSON_AddBoolToObject(o, "homed_discovery", s.homed_discovery);
+    if (s.driver == "opentherm" && s.type == "OPENTHERM") {
+        cJSON_AddNumberToObject(o, "opentherm_rx_gpio", s.opentherm_rx_gpio);
+        cJSON_AddNumberToObject(o, "opentherm_tx_gpio", s.opentherm_tx_gpio);
+        cJSON_AddBoolToObject(o, "opentherm_rx_invert", s.opentherm_rx_invert);
+        cJSON_AddBoolToObject(o, "opentherm_tx_invert", s.opentherm_tx_invert);
+        cJSON_AddBoolToObject(o, "opentherm_write_enabled", s.opentherm_write_enabled);
+        cJSON_AddBoolToObject(o, "opentherm_log", s.opentherm_log);
+        cJSON_AddBoolToObject(o, "opentherm_immergas_fix", s.opentherm_immergas_fix);
+        cJSON_AddNumberToObject(o, "opentherm_status_flags", s.opentherm_status_flags);
+        cJSON_AddNumberToObject(o, "opentherm_status_visible", s.opentherm_status_visible);
+        cJSON *parameters = cJSON_AddArrayToObject(o, "opentherm_parameters");
+        for (const auto &p : s.opentherm_parameters) {
+            cJSON *entry = cJSON_CreateObject();
+            cJSON_AddStringToObject(entry, "name", p.name.c_str());
+            cJSON_AddNumberToObject(entry, "id", p.id);
+            cJSON_AddNumberToObject(entry, "read_data", p.read_data);
+            cJSON_AddNumberToObject(entry, "interval_ms", p.interval_ms);
+            cJSON_AddStringToObject(entry, "format", p.format.c_str());
+            cJSON_AddBoolToObject(entry, "read", p.read);
+            cJSON_AddBoolToObject(entry, "write", p.write);
+            cJSON_AddBoolToObject(entry, "periodic_write", p.periodic_write);
+            cJSON_AddNumberToObject(entry, "write_value", p.write_value);
+            cJSON_AddBoolToObject(entry, "save_state", p.save_state);
+            cJSON_AddItemToArray(parameters, entry);
+        }
+    }
     if (s.driver == "virtual" && s.type == "INPUT") {
         if (s.min != -100000.0) cJSON_AddNumberToObject(o, "min", s.min);
         if (s.max != 100000.0) cJSON_AddNumberToObject(o, "max", s.max);
@@ -144,18 +170,128 @@ static esp_err_t parse_addr(const char *s, uint8_t &out) {
     return ESP_OK;
 }
 
+static bool ot_integer(const cJSON *v, double min, double max) {
+    return cJSON_IsNumber(v) && std::isfinite(v->valuedouble) &&
+           std::floor(v->valuedouble) == v->valuedouble &&
+           v->valuedouble >= min && v->valuedouble <= max;
+}
+
+static bool parse_opentherm(const cJSON *item, SensorConfig &s) {
+    const cJSON *rx = cJSON_GetObjectItemCaseSensitive(item, "opentherm_rx_gpio");
+    const cJSON *tx = cJSON_GetObjectItemCaseSensitive(item, "opentherm_tx_gpio");
+    if (!ot_integer(rx, 0, 63) || !ot_integer(tx, 0, 63) || rx->valueint == tx->valueint)
+        return false;
+    s.opentherm_rx_gpio = rx->valueint;
+    s.opentherm_tx_gpio = tx->valueint;
+
+    const char *names[] = {"opentherm_rx_invert", "opentherm_tx_invert", "opentherm_write_enabled", "opentherm_log", "opentherm_immergas_fix"};
+    bool *values[] = {&s.opentherm_rx_invert, &s.opentherm_tx_invert, &s.opentherm_write_enabled, &s.opentherm_log, &s.opentherm_immergas_fix};
+    for (unsigned int i = 0; i < sizeof(names) / sizeof(names[0]); ++i) {
+        const cJSON *v = cJSON_GetObjectItemCaseSensitive(item, names[i]);
+        if (v && !cJSON_IsBool(v)) return false;
+        if (v) *values[i] = cJSON_IsTrue(v);
+    }
+    const cJSON *status_flags = cJSON_GetObjectItemCaseSensitive(item, "opentherm_status_flags");
+    if (status_flags) {
+        if (!ot_integer(status_flags, 0, 127)) return false;
+        s.opentherm_status_flags = (unsigned int)status_flags->valueint;
+    }
+    const cJSON *status_visible = cJSON_GetObjectItemCaseSensitive(item, "opentherm_status_visible");
+    if (status_visible) {
+        if (!ot_integer(status_visible, 0, 255)) return false;
+        s.opentherm_status_visible = (unsigned int)status_visible->valueint;
+    }
+
+    const cJSON *parameters = cJSON_GetObjectItemCaseSensitive(item, "opentherm_parameters");
+    if (!cJSON_IsArray(parameters)) return false;
+    for (const cJSON *entry = parameters->child; entry; entry = entry->next) {
+        if (!cJSON_IsObject(entry)) return false;
+        const cJSON *name = cJSON_GetObjectItemCaseSensitive(entry, "name");
+        const cJSON *id = cJSON_GetObjectItemCaseSensitive(entry, "id");
+        const cJSON *read_data = cJSON_GetObjectItemCaseSensitive(entry, "read_data");
+        const cJSON *interval = cJSON_GetObjectItemCaseSensitive(entry, "interval_ms");
+        const cJSON *format = cJSON_GetObjectItemCaseSensitive(entry, "format");
+        const cJSON *read = cJSON_GetObjectItemCaseSensitive(entry, "read");
+        const cJSON *poll = cJSON_GetObjectItemCaseSensitive(entry, "poll");
+        const cJSON *write = cJSON_GetObjectItemCaseSensitive(entry, "write");
+        const cJSON *periodic_write = cJSON_GetObjectItemCaseSensitive(entry, "periodic_write");
+        const cJSON *write_value = cJSON_GetObjectItemCaseSensitive(entry, "write_value");
+        const cJSON *save_state = cJSON_GetObjectItemCaseSensitive(entry, "save_state");
+        if (!cJSON_IsString(name) || !name->valuestring || !name->valuestring[0] ||
+            strlen(name->valuestring) > 48 || !ot_integer(id, 0, 255) ||
+            !ot_integer(read_data, 0, 65535) || !ot_integer(interval, 100, UINT32_MAX) ||
+            !cJSON_IsString(format) || !format->valuestring ||
+            (read && !cJSON_IsBool(read)) || (poll && !cJSON_IsBool(poll)) ||
+            (write && !cJSON_IsBool(write)) ||
+            (periodic_write && !cJSON_IsBool(periodic_write)) ||
+            (save_state && !cJSON_IsBool(save_state)) ||
+            (write_value && (!cJSON_IsNumber(write_value) || !std::isfinite(write_value->valuedouble)))) return false;
+        for (const char *p = name->valuestring; *p; ++p)
+            if (!isalnum((unsigned char)*p) && *p != '_') return false;
+        std::string parameter_name = name->valuestring;
+        const char *reserved[] = {"_valid", "_raw", "_age_ms", "_high", "_low", "_status"};
+        if (parameter_name == "online") return false;
+        for (const char *suffix : reserved) {
+            size_t length = strlen(suffix);
+            if (parameter_name.size() >= length &&
+                parameter_name.compare(parameter_name.size() - length, length, suffix) == 0)
+                return false;
+        }
+        if (strcmp(format->valuestring, "raw16") && strcmp(format->valuestring, "f8.8") &&
+            strcmp(format->valuestring, "s16") && strcmp(format->valuestring, "u16") &&
+            strcmp(format->valuestring, "bytes") && strcmp(format->valuestring, "flags"))
+            return false;
+        for (const auto &p : s.opentherm_parameters)
+            if (p.name == name->valuestring) return false;
+        OpenThermParameterConfig p;
+        p.name = name->valuestring;
+        p.id = (unsigned int)id->valueint;
+        p.read_data = (unsigned int)read_data->valueint;
+        p.interval_ms = (uint32_t)interval->valuedouble;
+        p.format = format->valuestring;
+        p.read = read ? cJSON_IsTrue(read) : (poll ? cJSON_IsTrue(poll) : true);
+        p.write = cJSON_IsTrue(write);
+        p.periodic_write = cJSON_IsTrue(periodic_write);
+        p.write_value = write_value ? write_value->valuedouble : 0;
+        p.save_state = save_state ? cJSON_IsTrue(save_state) : true;
+        uint16_t raw;
+        if (p.periodic_write &&
+            (p.id == 0 || !opentherm_encode_value(p.format, p.write_value, raw))) return false;
+        s.opentherm_parameters.push_back(p);
+    }
+    return true;
+}
+
 esp_err_t config_store_sensors_from_json(const std::string &json, SensorSystemConfig &cfg) {
     cJSON *root = cJSON_Parse(json.c_str());
     if (!root) return ESP_FAIL;
-    cfg.sensors.clear();
     cJSON *sensors = cJSON_GetObjectItem(root, "sensors");
+    if (!cJSON_IsObject(root) || !cJSON_IsArray(sensors)) {
+        cJSON_Delete(root);
+        return ESP_ERR_INVALID_ARG;
+    }
+    cfg.sensors.clear();
     if (cJSON_IsArray(sensors)) {
         for (cJSON *item = sensors->child; item; item = item->next) {
+            const cJSON *item_id = cJSON_GetObjectItem(item, "id");
+            const cJSON *item_type = cJSON_GetObjectItem(item, "type");
+            if (!cJSON_IsObject(item) || !cJSON_IsString(item_id) || !item_id->valuestring ||
+                !item_id->valuestring[0] || !cJSON_IsString(item_type) ||
+                !item_type->valuestring || !item_type->valuestring[0]) {
+                cJSON_Delete(root);
+                return ESP_ERR_INVALID_ARG;
+            }
             SensorConfig s;
             cJSON *v;
             if ((v = cJSON_GetObjectItem(item, "id")) && cJSON_IsString(v)) s.id = v->valuestring;
             if ((v = cJSON_GetObjectItem(item, "driver")) && cJSON_IsString(v)) s.driver = v->valuestring;
             if ((v = cJSON_GetObjectItem(item, "type")) && cJSON_IsString(v)) s.type = v->valuestring;
+            if (s.driver == "opentherm" && s.type == "OPENTHERM" &&
+                !parse_opentherm(item, s)) {
+                ESP_LOGW(TAG, "invalid OpenTherm configuration for %s", s.id.c_str());
+                cJSON_Delete(root);
+                return ESP_ERR_INVALID_ARG;
+            }
             if ((v = cJSON_GetObjectItem(item, "bus")) && cJSON_IsString(v)) s.bus = v->valuestring;
             if ((v = cJSON_GetObjectItem(item, "sda_gpio")) && cJSON_IsNumber(v)) s.sda_gpio = v->valueint;
             if ((v = cJSON_GetObjectItem(item, "scl_gpio")) && cJSON_IsNumber(v)) s.scl_gpio = v->valueint;
@@ -244,9 +380,10 @@ esp_err_t config_store_sensors_from_json(const std::string &json, SensorSystemCo
                 if (s.driver == "lua") {
                     if (s.script.empty()) s.script = s.id + ".lua";
                     if (!valid_script_name(s.script)) {
-                        ESP_LOGW(TAG, "lua-датчик '%s': недопустимое имя скрипта '%s' — элемент пропущен",
+                        ESP_LOGW(TAG, "lua-датчик '%s': недопустимое имя скрипта '%s'",
                                  s.id.c_str(), s.script.c_str());
-                        continue;
+                        cJSON_Delete(root);
+                        return ESP_ERR_INVALID_ARG;
                     }
                 }
                 cfg.sensors.push_back(s);
@@ -257,11 +394,13 @@ esp_err_t config_store_sensors_from_json(const std::string &json, SensorSystemCo
     return ESP_OK;
 }
 
-esp_err_t config_store_load_sensors(SensorSystemConfig &cfg) {
+esp_err_t config_store_load_sensors(SensorSystemConfig &cfg, bool preserve_missing, bool *used_defaults) {
+    if (used_defaults) *used_defaults = false;
     char *buf = nullptr;
     size_t size = 0;
     esp_err_t ret = storage_littlefs_read_file(SENSOR_PATH, &buf, &size);
     if (ret == ESP_ERR_NOT_FOUND) {
+        if (used_defaults) *used_defaults = true;
         /* Первый запуск: дефолтный конфиг со встроенным в кристалл датчиком
            температуры; внешние I2C-сенсоры добавляются через web-UI.
            Единицы задаем сразу — карточка «Сенсоры» показывает °C у значения
@@ -274,7 +413,7 @@ esp_err_t config_store_load_sensors(SensorSystemConfig &cfg) {
         builtin.units["temperature"] = "°C";
         cfg.sensors.clear();
         cfg.sensors.push_back(builtin);
-        return config_store_save_sensors(cfg);
+        return preserve_missing ? ESP_OK : config_store_save_sensors(cfg);
     }
     if (ret != ESP_OK) return ret;
     std::string json(buf, size);

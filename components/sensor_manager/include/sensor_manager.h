@@ -12,6 +12,7 @@
 #include <vector>
 
 using SensorPollCallback = void (*)(const std::map<std::string, SensorDataMap> &polled);
+bool sensor_manager_validate_opentherm(const SensorSystemConfig &cfg, std::string &error);
 
 class SensorManager : public ISensorDataSource {
 public:
@@ -37,6 +38,16 @@ public:
     /* Управление актюаторами (элементы типа PIN): value 1 = вкл, 0 = выкл.
        Возвращает false, если элемент не найден или не управляемый. */
     bool setControl(const std::string &id, int value);
+    bool openThermRequest(const std::string &sensor_id, unsigned int type,
+                          unsigned int id, unsigned int data, uint32_t &ticket,
+                          std::string &error) override;
+    bool openThermStatus(const std::string &sensor_id, unsigned int bit, bool value,
+                         uint32_t &ticket, std::string &error);
+    bool setOpenThermParameter(const std::string &sensor_id, const std::string &attribute,
+                               double value, double &actual, std::string &error);
+    bool openThermResult(const std::string &sensor_id, uint32_t ticket,
+                         RawCommandResult &result, bool consume) override;
+    bool openThermClearResults(const std::string &sensor_id, size_t &count);
 
     /* Изменить runtime-параметры виртуального термостата: загружает текущее
        состояние, применяет только переданные поля (set-флаги), сохраняет JSON
@@ -78,6 +89,10 @@ public:
        в кэш и, при включённом HOMEd Discovery, публикуются через MQTT.
        Возвращает false, если id не найден или init()/опрос не прошёл. */
     bool reinitAndPollOne(const std::string &id, const SensorConfig &new_cfg);
+    bool syncOpenThermState(std::string &error);
+    bool finishPendingOpenThermState(std::string &error);
+    bool needsOpenThermApply() const;
+    void deferOpenThermApply();
 
     /* ISensorDataSource */
     std::map<std::string, SensorDataMap> latestReadings() const override;
@@ -106,6 +121,8 @@ private:
     std::vector<std::unique_ptr<GenericSensor>> sensors_;
     std::mutex reload_mutex_;
     mutable std::recursive_mutex mtx_;
+    bool ot_state_pending_ = false;
+    bool ot_apply_pending_ = false;
     mutable std::map<std::string, SensorDataMap> latest_;
     mutable std::map<std::string, SensorTextDataMap> latest_text_;
     /* Время последнего фактического замера датчика, мс (esp_timer, монотонное) */

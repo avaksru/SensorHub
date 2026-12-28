@@ -7,6 +7,7 @@
 #include "lua_runtime.h"
 #include "mqtt_manager.h"
 #include "sensor_manager.h"
+#include "opentherm_state.h"
 #include "storage_littlefs.h"
 #include "storage_nvs.h"
 #include "time_sync.h"
@@ -42,7 +43,15 @@ extern "C" void app_main(void)
     ESP_ERROR_CHECK(lua_runtime_init(&manager));
 
     SensorSystemConfig sensors_cfg;
-    if (config_store_load_sensors(sensors_cfg) != ESP_OK) {
+    bool has_ot_state = true;
+    esp_err_t state_err = opentherm_state_has_records(has_ot_state);
+    if (state_err != ESP_OK) {
+        has_ot_state = true;
+        ESP_LOGE(TAG, "cannot inspect OpenTherm state: %s", esp_err_to_name(state_err));
+    }
+    bool used_defaults = false;
+    bool sensors_loaded = config_store_load_sensors(sensors_cfg, has_ot_state, &used_defaults) == ESP_OK;
+    if (!sensors_loaded) {
         ESP_LOGW(TAG, "failed to load sensors, using defaults");
     }
     /* Согласовать значения виртуальных элементов с конфигурацией: сохраняются
@@ -51,6 +60,11 @@ extern "C" void app_main(void)
 
     if (!manager.init(sensors_cfg)) {
         ESP_LOGE(TAG, "sensor manager init failed");
+        if (sensors_loaded && !used_defaults) manager.deferOpenThermApply();
+    } else if (sensors_loaded && !used_defaults) {
+        std::string error;
+        if (!manager.syncOpenThermState(error))
+            ESP_LOGE(TAG, "OpenTherm state cleanup deferred: %s", error.c_str());
     }
 
     if (data_recorder_init(&manager) != ESP_OK) {
@@ -137,9 +151,10 @@ extern "C" void app_main(void)
     homed_discovery_set_virtual_input_callback([](const std::string &id, const std::string &value) {
         return manager.setVirtualInput(id, value);
     });
-    mqtt_manager_set_message_callback([] (const std::string &topic, const std::string &payload) {
+    mqtt_manager_set_message_callback([] (const std::string &topic, const std::string &payload,
+                                          bool retained, bool duplicate, bool complete) {
         automation.onMqttMessage(topic, payload);
-        homed_discovery_handle_mqtt(topic, payload);
+        homed_discovery_handle_mqtt(topic, payload, retained, duplicate, complete);
         lua_runtime_on_mqtt_message(topic, payload);
     });
 

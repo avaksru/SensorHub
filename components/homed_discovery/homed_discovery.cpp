@@ -2,18 +2,22 @@
 #include "app_config.h"
 #include "lua_runtime.h"
 #include "mqtt_manager.h"
+#include "opentherm_protocol.h"
+#include "opentherm_scheduler.h"
 #include "cJSON.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "virtual_state.h"
 
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <cstdio>
+#include <mutex>
 
 static const char *TAG = "homed_discovery";
 
@@ -38,6 +42,13 @@ static bool s_text_layout_signature_initialized = false;
 static volatile bool s_subscribed = false;
 static volatile bool s_mqtt_was_connected = false;  // РґР»СЏ РґРµС‚РµРєС‚РёСЂРѕРІР°РЅРёСЏ РїРµСЂРµС…РѕРґР° disconnected -> connected
 static homed_virtual_input_cb_t s_virtual_input_cb;
+struct OtPending {
+    std::string sensor;
+    std::string parameter;
+    uint32_t ticket;
+};
+static std::mutex s_ot_pending_mutex;
+static std::vector<OtPending> s_ot_pending;
 
 static std::string make_device_name(const std::string &prefix, const std::string &chip_id) {
     if (chip_id.length() >= 6)
@@ -104,6 +115,37 @@ static bool is_thermostat(const SensorConfig &cfg) {
            (cfg.type == "THERMOSTAT_H" || cfg.type == "THERMOSTAT_W" || cfg.type == "THERMOSTAT_PID");
 }
 
+static const OpenThermParameterConfig *ot_writable(const SensorConfig &cfg,
+                                                    const std::string &attr) {
+    if (cfg.driver != "opentherm" || cfg.type != "OPENTHERM" ||
+        !cfg.opentherm_write_enabled) return nullptr;
+    for (const auto &p : cfg.opentherm_parameters)
+        if (p.name == attr && p.write && p.id != 0) return &p;
+    return nullptr;
+}
+
+static bool is_ot_status_attribute(const std::string &attr) {
+    for (unsigned int i = 0; i < OPENTHERM_STATUS_ATTRIBUTE_COUNT; ++i)
+        if (OPENTHERM_STATUS_ATTRIBUTES[i] == attr) return true;
+    return false;
+}
+
+static int ot_status_flag_bit(const std::string &attr) {
+    for (unsigned int i = 0; i < OPENTHERM_STATUS_ATTRIBUTE_COUNT; ++i)
+        if (OPENTHERM_STATUS_ATTRIBUTES[i] == attr) return static_cast<int>(i);
+    return -1;
+}
+
+static bool ot_status_flag_writable(const SensorConfig &cfg, const std::string &attr, int *bit = nullptr) {
+    if (cfg.driver != "opentherm" || cfg.type != "OPENTHERM" || !cfg.opentherm_write_enabled) return false;
+    int b = ot_status_flag_bit(attr);
+    if (b < 0) return false;
+    // Отопление (бит 0) и ГВС (бит 1) управляются всегда; остальные — только видимые в карточке.
+    if (b > 1 && !(cfg.opentherm_status_visible & (1u << b))) return false;
+    if (bit) *bit = b;
+    return true;
+}
+
 static std::vector<std::string> thermostat_attr_list(const SensorConfig &cfg) {
     if (cfg.type == "THERMOSTAT_H")
         return {"temperature", "target", "hysteresis", "state", "running"};
@@ -154,6 +196,8 @@ static bool thermostat_attr_limits(const SensorConfig &cfg, const std::string &a
 }
 
 static const char *expose_type(const SensorConfig &cfg, const std::string &attr) {
+    if (ot_writable(cfg, attr)) return "number";
+    if (ot_status_flag_writable(cfg, attr)) return "toggle";
     if (cfg.driver == "builtin" && cfg.type == "PIN") return "toggle";
     if (cfg.driver == "virtual" && cfg.type == "SWITCH") return "toggle";
     if (cfg.driver == "virtual" && cfg.type == "INPUT") return "number";
@@ -210,6 +254,52 @@ static bool string_to_bool(const std::string &s) {
     for (char c : s) l += (char)tolower((unsigned char)c);
     for (auto t : truthy) if (l == t) return true;
     return false;
+}
+
+static esp_err_t publish_ot_result(const OtPending &pending, const char *status,
+                                   bool complete, const RawCommandResult *result) {
+    cJSON *root = cJSON_CreateObject();
+    if (!root) return ESP_ERR_NO_MEM;
+    cJSON_AddStringToObject(root, "sensor", pending.sensor.c_str());
+    cJSON_AddStringToObject(root, "parameter", pending.parameter.c_str());
+    cJSON_AddNumberToObject(root, "ticket", pending.ticket);
+    cJSON_AddBoolToObject(root, "complete", complete);
+    cJSON_AddStringToObject(root, "status", status);
+    if (result && result->has_response) {
+        cJSON_AddNumberToObject(root, "response", result->response);
+        cJSON_AddNumberToObject(root, "data", result->response & 0xffffu);
+    }
+    char *payload = cJSON_PrintUnformatted(root);
+    cJSON_Delete(root);
+    if (!payload) return ESP_ERR_NO_MEM;
+    esp_err_t err = mqtt_manager_publish(s_td_topic + "/opentherm/result", payload);
+    cJSON_free(payload);
+    return err;
+}
+
+static void publish_ot_pending() {
+    if (!s_manager || !mqtt_connected()) return;
+    std::vector<OtPending> pending;
+    {
+        std::lock_guard<std::mutex> lock(s_ot_pending_mutex);
+        pending = s_ot_pending;
+    }
+    for (const auto &item : pending) {
+        RawCommandResult result;
+        auto *manager = const_cast<SensorManager *>(s_manager);
+        bool found = manager->openThermResult(item.sensor, item.ticket, result, false);
+        if (found && !result.complete) continue;
+        const char *status = found ? result.status.c_str() : "lost_on_reload";
+        if (publish_ot_result(item, status, true, found ? &result : nullptr) != ESP_OK) {
+            ESP_LOGW(TAG, "failed to publish OpenTherm result for %s", item.sensor.c_str());
+            continue;
+        }
+        if (found) manager->openThermResult(item.sensor, item.ticket, result, true);
+        std::lock_guard<std::mutex> lock(s_ot_pending_mutex);
+        auto it = std::find_if(s_ot_pending.begin(), s_ot_pending.end(),
+            [&item](const OtPending &p) { return p.sensor == item.sensor && p.ticket == item.ticket; });
+        if (it != s_ot_pending.end()) s_ot_pending.erase(it);
+    }
 }
 
 static void track_text_layout(const std::vector<SensorConfig> &configs,
@@ -284,13 +374,67 @@ void homed_discovery_publish_layout() {
         if (is_thermostat(cfg)) {
             attrs = thermostat_attr_list(cfg);
         }
-        if (data_map) {
+        if (cfg.driver == "opentherm" && cfg.type == "OPENTHERM") {
+            // Формируем список атрибутов строго по правилу локального дашборда web-UI:
+            // 1) online + видимые статусные флаги;
+            // 2) из текущих readings пропускаем _valid и _raw/_status для periodic_write;
+            // 3) periodic_write параметры добавляем принудительно (их поле ввода всегда на карточке).
+            attrs.push_back("online");
+            attrs.push_back("ot-ch-active");
+            attrs.push_back("ot-dhw-active");
+            attrs.push_back("ot-flame");
+            attrs.push_back("ot-oem-fault-code");
+            for (unsigned int bit = 0; bit < OPENTHERM_STATUS_ATTRIBUTE_COUNT; ++bit) {
+                // Отопление и ГВС всегда пробрасываются в HOMEd как переключатели.
+                if (bit > 1 && !(cfg.opentherm_status_visible & (1u << bit))) continue;
+                attrs.push_back(OPENTHERM_STATUS_ATTRIBUTES[bit]);
+            }
+
+            std::set<std::string> periodicNames;
+            for (const auto &p : cfg.opentherm_parameters)
+                if (p.periodic_write) periodicNames.insert(p.name);
+
+            if (data_map) {
+                for (const auto &kv : *data_map) {
+                    const std::string &a = kv.first;
+                    if (a.ends_with("_valid")) continue;
+                    if ((a.ends_with("_raw") || a.ends_with("_status")) &&
+                        periodicNames.count(a.substr(0, a.find_last_of('_')))) continue;
+                    if (std::find(attrs.begin(), attrs.end(), a) == attrs.end())
+                        attrs.push_back(a);
+                }
+            }
+            if (text_data_map) {
+                for (const auto &kv : *text_data_map) {
+                    const std::string &a = kv.first;
+                    if (a.ends_with("_valid")) continue;
+                    if ((a.ends_with("_raw") || a.ends_with("_status")) &&
+                        periodicNames.count(a.substr(0, a.find_last_of('_')))) continue;
+                    if (std::find(attrs.begin(), attrs.end(), a) == attrs.end())
+                        attrs.push_back(a);
+                }
+            }
+            // periodic_write параметр всегда должен быть доступен для записи в HOMEd,
+            // даже если ещё нет readings.
+            for (const auto &p : cfg.opentherm_parameters) {
+                if (!p.periodic_write) continue;
+                if (std::find(attrs.begin(), attrs.end(), p.name) == attrs.end())
+                    attrs.push_back(p.name);
+                if (p.format == "bytes" || p.format == "flags") {
+                    if (std::find(attrs.begin(), attrs.end(), p.name + "_high") == attrs.end())
+                        attrs.push_back(p.name + "_high");
+                    if (std::find(attrs.begin(), attrs.end(), p.name + "_low") == attrs.end())
+                        attrs.push_back(p.name + "_low");
+                }
+            }
+        }
+        if (data_map && !(cfg.driver == "opentherm" && cfg.type == "OPENTHERM")) {
             for (const auto &kv : *data_map) {
                 if (std::find(attrs.begin(), attrs.end(), kv.first) == attrs.end())
                     attrs.push_back(kv.first);
             }
         }
-        if (text_data_map) {
+        if (text_data_map && !(cfg.driver == "opentherm" && cfg.type == "OPENTHERM")) {
             for (const auto &kv : *text_data_map) {
                 if (std::find(attrs.begin(), attrs.end(), kv.first) == attrs.end())
                     attrs.push_back(kv.first);
@@ -321,9 +465,10 @@ void homed_discovery_publish_layout() {
             const char *type = expose_type(cfg, attr);
             const bool toggle = strcmp(type, "toggle") == 0;
             const bool thermostat_cfg = is_thermostat(cfg);
-            const unsigned int switch_index = (toggle && !thermostat_cfg) ? ++switch_count : 0;
-            std::string name = (toggle && !thermostat_cfg) ? "switch_" + std::to_string(switch_index) : title;
-            std::string binding_name = (toggle && !thermostat_cfg) ? "status_" + std::to_string(switch_index) : name;
+            const bool use_switch_index = toggle && !thermostat_cfg && !is_ot_status_attribute(attr);
+            const unsigned int switch_index = use_switch_index ? ++switch_count : 0;
+            std::string name = use_switch_index ? "switch_" + std::to_string(switch_index) : title;
+            std::string binding_name = use_switch_index ? "status_" + std::to_string(switch_index) : name;
 
             cJSON_AddItemToArray(exposes, cJSON_CreateString(name.c_str()));
 
@@ -337,6 +482,11 @@ void homed_discovery_publish_layout() {
                 double num_min = cfg.min, num_max = cfg.max, num_step = cfg.step;
                 if (thermostat_cfg) {
                     thermostat_attr_limits(cfg, attr, num_min, num_max, num_step);
+                }
+                if (const auto *p = ot_writable(cfg, attr)) {
+                    if (p->format == "f8.8") { num_min = -128; num_max = 32767.0 / 256; num_step = 1.0 / 256; }
+                    else if (p->format == "s16") { num_min = -32768; num_max = 32767; num_step = 1; }
+                    else { num_min = 0; num_max = 65535; num_step = 1; }
                 }
                 cJSON_AddNumberToObject(opt, "min", num_min);
                 cJSON_AddNumberToObject(opt, "max", num_max);
@@ -390,6 +540,8 @@ void homed_discovery_publish_layout() {
                                 (cfg.driver == "virtual" && cfg.type == "INPUT");
             if (thermostat_cfg && thermostat_attr_controllable(cfg, attr))
                 controllable = true;
+            if (ot_writable(cfg, attr)) controllable = true;
+            if (ot_status_flag_writable(cfg, attr)) controllable = true;
             if (controllable) {
                 cJSON_AddStringToObject(bind, "outTopic", s_td_topic.c_str());
                 cJSON_AddStringToObject(bind, "outPattern", out_pattern.c_str());
@@ -480,14 +632,47 @@ void homed_discovery_publish_telemetry(
             continue;
         }
 
-        /* Собираем единый список атрибутов: numeric + text */
+        /* Собираем единый список атрибутов: numeric + text.
+           Для OpenTherm применяем тот же фильтр, что и на дашборде web-UI. */
         std::vector<std::string> attrs;
-        for (const auto &kv : data_map) attrs.push_back(kv.first);
+        std::set<std::string> periodicNames;
+        if (cfg.driver == "opentherm" && cfg.type == "OPENTHERM") {
+            for (const auto &p : cfg.opentherm_parameters)
+                if (p.periodic_write) periodicNames.insert(p.name);
+        }
+        for (const auto &kv : data_map) {
+            const std::string &a = kv.first;
+            if (cfg.driver == "opentherm" && cfg.type == "OPENTHERM") {
+                if (a.ends_with("_valid")) continue;
+                if ((a.ends_with("_raw") || a.ends_with("_status")) &&
+                    periodicNames.count(a.substr(0, a.find_last_of('_')))) continue;
+            }
+            attrs.push_back(a);
+        }
         if (has_text) {
             for (const auto &kv : text_it->second) {
-                if (std::find(attrs.begin(), attrs.end(), kv.first) == attrs.end())
-                    attrs.push_back(kv.first);
+                const std::string &a = kv.first;
+                if (cfg.driver == "opentherm" && cfg.type == "OPENTHERM") {
+                    if (a.ends_with("_valid")) continue;
+                    if ((a.ends_with("_raw") || a.ends_with("_status")) &&
+                        periodicNames.count(a.substr(0, a.find_last_of('_')))) continue;
+                }
+                if (std::find(attrs.begin(), attrs.end(), a) == attrs.end())
+                    attrs.push_back(a);
             }
+        }
+        if (cfg.driver == "opentherm" && cfg.type == "OPENTHERM") {
+            static const char *OT_FORCED_ATTRS[] = {
+                "online", "ot-ch-active", "ot-dhw-active", "ot-flame",
+                "ot-oem-fault-code", "ot-fault-text"
+            };
+            for (const char *a : OT_FORCED_ATTRS)
+                if (std::find(attrs.begin(), attrs.end(), a) == attrs.end())
+                    attrs.push_back(a);
+            for (const auto &p : cfg.opentherm_parameters)
+                if (p.periodic_write &&
+                    std::find(attrs.begin(), attrs.end(), p.name) == attrs.end())
+                    attrs.push_back(p.name);
         }
 
         /* Виртуальный INPUT без числового value: значение берём из virtual_state как единственный атрибут */
@@ -500,15 +685,21 @@ void homed_discovery_publish_telemetry(
 
         if (attrs.empty()) continue;
 
-        const bool multi = attrs.size() > 1;
+        const bool multi = attrs.size() > 1 ||
+            (cfg.driver == "opentherm" && cfg.type == "OPENTHERM" &&
+             (!cfg.opentherm_parameters.empty() || cfg.opentherm_status_visible));
 
         for (const auto &attr : attrs) {
             std::string key = multi ? cfg.id + "-" + attr : cfg.id;
 
             auto vit = data_map.find(attr);
             if (vit != data_map.end()) {
-                cJSON_AddNumberToObject(root, key.c_str(),
-                    s_manager->roundForTelemetry(cfg.id, attr, vit->second));
+                if (cfg.driver == "opentherm" && cfg.type == "OPENTHERM" && is_ot_status_attribute(attr)) {
+                    cJSON_AddStringToObject(root, key.c_str(), vit->second != 0.0f ? "on" : "off");
+                } else {
+                    cJSON_AddNumberToObject(root, key.c_str(),
+                        s_manager->roundForTelemetry(cfg.id, attr, vit->second));
+                }
                 has_data = true;
                 if (was_polled) polled_has_data = true;
                 continue;
@@ -611,9 +802,14 @@ void homed_discovery_publish_availability(bool online, bool retain) {
     mqtt_manager_publish(s_state_topic, online ? "{\"status\":\"online\"}" : "{\"status\":\"offline\"}", retain);
 }
 
-void homed_discovery_handle_mqtt(const std::string &topic, const std::string &payload) {
+void homed_discovery_handle_mqtt(const std::string &topic, const std::string &payload,
+                                 bool retained, bool duplicate, bool complete) {
     ensure_topics();
     if (topic != s_td_topic) return;
+    if (!complete) {
+        ESP_LOGW(TAG, "fragmented HOMEd command rejected");
+        return;
+    }
 
     cJSON *root = cJSON_Parse(payload.c_str());
     if (!root) {
@@ -652,10 +848,13 @@ void homed_discovery_handle_mqtt(const std::string &topic, const std::string &pa
         const bool thermostat = cfg->driver == "virtual" &&
                               (cfg->type == "THERMOSTAT_H" || cfg->type == "THERMOSTAT_W" ||
                                cfg->type == "THERMOSTAT_PID");
-        if (!controllable && !virtual_input && !thermostat) continue;
+        const OpenThermParameterConfig *ot = ot_writable(*cfg, attr);
+        int ot_status_bit = -1;
+        const bool ot_status = ot_status_flag_writable(*cfg, attr, &ot_status_bit);
+        if (!controllable && !virtual_input && !thermostat && !ot && !ot_status) continue;
 
         cJSON *value_item = item;
-        if (cJSON_IsObject(item)) {
+        if (!ot && cJSON_IsObject(item)) {
             const char *preferred[] = {
                 controllable ? "state" : "value",
                 controllable ? "value" : "state",
@@ -677,8 +876,81 @@ void homed_discovery_handle_mqtt(const std::string &topic, const std::string &pa
                 }
             }
         }
-        if (!value_item || cJSON_IsNull(value_item) || cJSON_IsObject(value_item) || cJSON_IsArray(value_item))
+        if (!ot && !ot_status && (!value_item || cJSON_IsNull(value_item) ||
+                    cJSON_IsObject(value_item) || cJSON_IsArray(value_item)))
             continue;
+
+        if (ot) {
+            if (retained || duplicate) {
+                OtPending rejected{cfg->id, ot->name, 0};
+                const char *reason = retained ? "retained_rejected" : "duplicate_rejected";
+                if (publish_ot_result(rejected, reason, true, nullptr) != ESP_OK)
+                    ESP_LOGW(TAG, "failed to publish OpenTherm rejection for %s", cfg->id.c_str());
+                ESP_LOGW(TAG, "OpenTherm write %s/%s: %s", cfg->id.c_str(), ot->name.c_str(), reason);
+                continue;
+            }
+            if (ot->periodic_write) {
+                double actual = 0;
+                std::string error = "invalid_value";
+                bool updated = cJSON_IsNumber(value_item) &&
+                    const_cast<SensorManager *>(s_manager)->setOpenThermParameter(
+                        cfg->id, ot->name, value_item->valuedouble, actual, error);
+                OtPending result{cfg->id, ot->name, 0};
+                if (publish_ot_result(result, updated ? "updated" : error.c_str(), true, nullptr) != ESP_OK)
+                    ESP_LOGW(TAG, "failed to publish OpenTherm update status for %s", cfg->id.c_str());
+                continue;
+            }
+            uint16_t data = 0;
+            bool valid = cJSON_IsNumber(value_item) && std::isfinite(value_item->valuedouble);
+            double value = valid ? value_item->valuedouble : 0;
+            if (valid && ot->format == "f8.8") valid = ot_encode_f88(value, &data);
+            else if (valid && ot->format == "s16") {
+                valid = value >= -32768 && value <= 32767 && std::floor(value) == value;
+                if (valid) data = (uint16_t)(int32_t)value;
+            } else if (valid) {
+                valid = value >= 0 && value <= 65535 && std::floor(value) == value;
+                if (valid) data = (uint16_t)value;
+            }
+            uint32_t ticket = 0;
+            std::string error = "invalid_value";
+            bool queued = false;
+            {
+                std::lock_guard<std::mutex> lock(s_ot_pending_mutex);
+                if (s_ot_pending.size() >= OT_COMMAND_QUEUE_CAPACITY) error = "results_full";
+                else if (valid) {
+                    queued = const_cast<SensorManager *>(s_manager)->openThermRequest(
+                        cfg->id, OT_WRITE_DATA, ot->id, data, ticket, error);
+                    if (queued) s_ot_pending.push_back({cfg->id, ot->name, ticket});
+                }
+            }
+            OtPending pending{cfg->id, ot->name, ticket};
+            if (publish_ot_result(pending, queued ? "queued" : error.c_str(), !queued, nullptr) != ESP_OK)
+                ESP_LOGW(TAG, "failed to publish OpenTherm queue status for %s", cfg->id.c_str());
+            if (!queued) ESP_LOGW(TAG, "OpenTherm write %s/%s rejected: %s", cfg->id.c_str(), ot->name.c_str(), error.c_str());
+            continue;
+        }
+
+        if (ot_status) {
+            bool value = false;
+            if (cJSON_IsBool(value_item)) {
+                value = cJSON_IsTrue(value_item);
+            } else if (cJSON_IsNumber(value_item)) {
+                value = value_item->valuedouble != 0;
+            } else if (cJSON_IsString(value_item)) {
+                const char *str = value_item->valuestring ? value_item->valuestring : "";
+                value = (strcmp(str, "on") == 0 || strcmp(str, "true") == 0 || strcmp(str, "1") == 0);
+            }
+            uint32_t ticket = 0;
+            std::string error;
+            bool ok = const_cast<SensorManager *>(s_manager)->openThermStatus(cfg->id, static_cast<unsigned int>(ot_status_bit), value, ticket, error);
+            if (ok) {
+                ESP_LOGI(TAG, "OpenTherm status flag %s/%s set to %d", cfg->id.c_str(), attr.c_str(), value ? 1 : 0);
+                homed_discovery_publish_single_value(cfg->id, attr, value ? "on" : "off");
+            } else {
+                ESP_LOGW(TAG, "OpenTherm status flag %s/%s failed: %s", cfg->id.c_str(), attr.c_str(), error.c_str());
+            }
+            continue;
+        }
 
         if (virtual_input) {
             if (!s_virtual_input_cb) continue;
@@ -913,6 +1185,7 @@ static void service_timer_cb(void *arg) {
             homed_discovery_publish_availability(true, true);
         }
         if (s_layout_pending) homed_discovery_publish_layout();
+        publish_ot_pending();
     } else {
         s_subscribed = false;
         homed_discovery_publish_availability(false, false);
