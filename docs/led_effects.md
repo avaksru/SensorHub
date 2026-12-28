@@ -53,6 +53,12 @@ rgb_effect("aurora", {period=8000, brightness=20, gamma=true})
 - `color` — базовый цвет для лестницы и `fadein`: `"#ffcc88"` или
   `{255, 204, 136}`. Если цвет не задан, используется ранее заданный цвет
   (`rgb_set`/`rgb_hex`); после `rgb_setup` он чёрный.
+- `palette` — кастомная палитра для палитровых эффектов (`aurora`,
+  `aurora_warm`, `fire`, `lava`, `waterfall`, `ripple`, `rainbow_waves`,
+  `sunrise`, `sunset`). Принимает таблицу из 2–16 цветов в формате
+  `"#rrggbb"` или `{r,g,b}`. Если не задана, используется встроенная палитра
+  эффекта. Эффекты `stairs_on`/`stairs_off` используют параметр `color`, а
+  `wave_2d` — радужную функцию, поэтому палитра на них не действует.
 - `steps` — число ступеней от 1 до числа светодиодов. По умолчанию для матрицы
   это число строк, для ленты — число светодиодов. Светодиоды распределяются
   между ступенями по логическому порядку; `reverse=true` меняет направление.
@@ -77,6 +83,14 @@ rgb_effect("aurora", {period=8000, brightness=20, gamma=true})
 rgb_effect("stairs_on", {duration=4000, steps=8, color="#ffcc88", brightness=20})
 -- Позднее, например по сигналу датчика:
 rgb_effect("stairs_off", {duration=4000, steps=8, reverse=true})
+```
+
+Кастомная палитра:
+
+```lua
+rgb_effect("rainbow_waves", {period=4000, palette={"#ff0000", "#00ff00", "#0000ff"}})
+rgb_effect("fire", {period=2000, palette={{0,0,0}, {80,0,0}, {255,60,0}, {255,200,0}}})
+rgb_effect("aurora", {period=8000, palette={"#002200", "#00ff88", "#0088ff", "#220044"}})
 ```
 
 Встроенные эффекты автоматически включают вывод, если `power` явно не задан.

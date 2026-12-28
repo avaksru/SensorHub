@@ -28,6 +28,7 @@ enum {
 #define RGB_LED_MAX_COUNT    512  /* предел числа светодиодов (8x8..16x32) */
 #define RGB_LED_EFFECT_BUFSZ 40   /* буфер имени эффекта ('fx:имя') */
 #define RGB_LED_PALETTE_MAX  8    /* стопов палитры в fx-эффекте */
+#define RGB_LED_BUILTIN_PALETTE_MAX 16  /* стопов палитры для встроенных эффектов */
 
 typedef struct {
     int  mode;                  /* RGB_LED_MODE_* */
@@ -54,16 +55,20 @@ typedef struct {
     int      effect_steps;
     bool     effect_reverse;
     char     effect[RGB_LED_EFFECT_BUFSZ];
+    uint8_t  effect_palette[RGB_LED_BUILTIN_PALETTE_MAX][3];
+    int      effect_palette_count;
 } RgbLedState;
 
 typedef struct {
     uint32_t period_ms;
-    bool has_brightness, has_gamma, has_power, has_color;
+    bool has_brightness, has_gamma, has_power, has_color, has_palette;
     float brightness;
     bool gamma, power;
     uint8_t r, g, b;
     int steps;                  /* 0: автоматически */
     bool reverse;
+    uint8_t palette[RGB_LED_BUILTIN_PALETTE_MAX][3];
+    int palette_count;
 } RgbLedEffectOptions;
 
 esp_err_t rgb_led_setup(const RgbLedCfg *cfg);

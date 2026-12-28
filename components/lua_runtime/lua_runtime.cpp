@@ -1306,7 +1306,8 @@ static int l_rgb_effect(lua_State *L) {
             if (!key || (strcmp(key, "period") && strcmp(key, "duration") &&
                          strcmp(key, "frequency") && strcmp(key, "brightness") &&
                          strcmp(key, "gamma") && strcmp(key, "power") &&
-                         strcmp(key, "color") && strcmp(key, "steps") && strcmp(key, "reverse")))
+                         strcmp(key, "color") && strcmp(key, "steps") &&
+                         strcmp(key, "reverse") && strcmp(key, "palette")))
                 return luaL_error(L, "rgb_effect: неизвестный параметр '%s'", key ? key : "?");
             lua_pop(L, 1);
         }
@@ -1390,6 +1391,50 @@ static int l_rgb_effect(lua_State *L) {
             } else {
                 return luaL_error(L, "rgb_effect: color должен быть строкой или таблицей {r,g,b}");
             }
+        }
+        lua_pop(L, 1);
+        lua_getfield(L, 2, "palette");
+        if (!lua_isnil(L, -1)) {
+            luaL_checktype(L, -1, LUA_TTABLE);
+            const size_t len = lua_rawlen(L, -1);
+            if (len < 2 || len > RGB_LED_BUILTIN_PALETTE_MAX)
+                return luaL_error(L, "rgb_effect: palette должна содержать от 2 до %d цветов",
+                                  RGB_LED_BUILTIN_PALETTE_MAX);
+            int n = 0;
+            for (size_t i = 0; i < len; ++i) {
+                lua_rawgeti(L, -1, (lua_Integer)(i + 1));
+                uint8_t rr = 0, gg = 0, bb = 0;
+                bool got = false;
+                if (lua_isstring(L, -1)) {
+                    got = rgb_parse_hex(lua_tostring(L, -1), &rr, &gg, &bb);
+                } else if (lua_istable(L, -1)) {
+                    uint8_t *channels[] = {&rr, &gg, &bb};
+                    got = true;
+                    for (int k = 0; k < 3; ++k) {
+                        lua_geti(L, -1, k + 1);
+                        if (!lua_isnumber(L, -1)) {
+                            lua_pop(L, 1);
+                            lua_getfield(L, -1, k == 0 ? "r" : k == 1 ? "g" : "b");
+                        }
+                        if (!lua_isnumber(L, -1)) { got = false; }
+                        else {
+                            lua_Integer v = luaL_checkinteger(L, -1);
+                            if (v < 0 || v > 255) got = false;
+                            else *channels[k] = (uint8_t)v;
+                        }
+                        lua_pop(L, 1);
+                    }
+                }
+                lua_pop(L, 1);
+                if (!got)
+                    return luaL_error(L, "rgb_effect: элемент palette должен быть '#rrggbb', '#rgb' или {r,g,b}");
+                options.palette[n][0] = rr;
+                options.palette[n][1] = gg;
+                options.palette[n][2] = bb;
+                ++n;
+            }
+            options.has_palette = true;
+            options.palette_count = n;
         }
         lua_pop(L, 1);
     } else {

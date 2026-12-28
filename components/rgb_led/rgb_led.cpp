@@ -443,9 +443,13 @@ static void render(RgbLedState &st) {
             builtin_start_us = now;
             if (builtin == RGB_BUILTIN_RAINBOW_WAVES) builtin_seed = esp_random();
         }
+        const RgbEffectPixel *pal = st.effect_palette_count >= 2
+                                        ? (const RgbEffectPixel *)st.effect_palette
+                                        : nullptr;
         builtin_done = rgb_builtin_render(builtin, (uint64_t)((now - builtin_start_us) / 1000),
                                          st.period_ms, st.cols, st.rows, st.effect_steps,
-                                         st.effect_reverse, base, builtin_frame, builtin_seed);
+                                         st.effect_reverse, base, builtin_frame, builtin_seed,
+                                         pal, st.effect_palette_count);
     }
 
     float br = st.power ? st.brightness : 0.0f;
@@ -817,7 +821,9 @@ esp_err_t rgb_led_set_effect_options(const char *name, const RgbLedEffectOptions
     if ((lua_fx && (!name[3] || strlen(name) >= RGB_LED_EFFECT_BUFSZ)) ||
         (!lua_fx && !known) || options->steps < 0 ||
         (options->has_brightness && (!std::isfinite(options->brightness) ||
-                                     options->brightness < 0 || options->brightness > 100)))
+                                     options->brightness < 0 || options->brightness > 100)) ||
+        (options->has_palette && (options->palette_count < 2 ||
+                                 options->palette_count > RGB_LED_BUILTIN_PALETTE_MAX)))
         return ESP_ERR_INVALID_ARG;
     {
         std::lock_guard<std::mutex> l(s_st_mtx);
@@ -834,6 +840,13 @@ esp_err_t rgb_led_set_effect_options(const char *name, const RgbLedEffectOptions
         else if (rgb_builtin_effect(name) != RGB_BUILTIN_NONE) s_st.power = true;
         if (options->has_color)
             for (int i = 0; i < s_st.count; ++i) s_base[i] = {options->r, options->g, options->b};
+        if (options->has_palette) {
+            s_st.effect_palette_count = options->palette_count;
+            memcpy(s_st.effect_palette, options->palette,
+                   (size_t)options->palette_count * sizeof(options->palette[0]));
+        } else {
+            s_st.effect_palette_count = 0;
+        }
     }
     if (lua_fx) rgb_led_fx_frame_reset();
     notify_engine();

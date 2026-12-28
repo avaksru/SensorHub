@@ -31,6 +31,8 @@ void rgb_fade_out_frame(const RgbEffectPixel *start, RgbEffectPixel *out, int co
 bool rgb_builtin_render(RgbBuiltinEffect effect, uint64_t elapsed_ms, uint32_t period_ms,
                         int cols, int rows, int steps, bool reverse,
                         const RgbEffectPixel *base, RgbEffectPixel *out,
-                        uint32_t random_seed = 0);
+                        uint32_t random_seed = 0,
+                        const RgbEffectPixel *palette = nullptr,
+                        int palette_count = 0);
 
 #endif

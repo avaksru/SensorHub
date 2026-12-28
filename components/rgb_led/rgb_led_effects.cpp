@@ -167,14 +167,17 @@ static RgbEffectPixel rainbow_shift_color(RgbEffectPixel color, int shift) {
     return color;
 }
 
-static unsigned rainbow_color_index(uint64_t cycle, uint32_t seed) {
+static unsigned rainbow_color_index(uint64_t cycle, uint32_t seed, int palette_count) {
+    if (palette_count < 2) palette_count = 12;
     uint64_t pair = cycle / 2;
-    unsigned first = rainbow_random(pair, seed, 1) % 12;
+    unsigned first = rainbow_random(pair, seed, 1) % (unsigned)palette_count;
     if (!(cycle & 1)) return first;
-    unsigned next = rainbow_random(pair + 1, seed, 1) % 12;
+    unsigned next = rainbow_random(pair + 1, seed, 1) % (unsigned)palette_count;
+    if (palette_count <= 2) return next;
     unsigned lower = first < next ? first : next;
     unsigned upper = first > next ? first : next;
-    unsigned result = rainbow_random(pair, seed, 2) % (first == next ? 11 : 10);
+    unsigned mod = (first == next) ? (unsigned)palette_count - 1 : (unsigned)palette_count - 2;
+    unsigned result = rainbow_random(pair, seed, 2) % mod;
     if (result >= lower) ++result;
     if (first != next && result >= upper) ++result;
     return result;
@@ -198,7 +201,8 @@ static RgbEffectPixel rainbow_mixed_color(RgbEffectPixel from, RgbEffectPixel to
 bool rgb_builtin_render(RgbBuiltinEffect effect, uint64_t elapsed_ms, uint32_t period_ms,
                         int cols, int rows, int steps, bool reverse,
                         const RgbEffectPixel *base, RgbEffectPixel *out,
-                        uint32_t random_seed) {
+                        uint32_t random_seed,
+                        const RgbEffectPixel *palette, int palette_count) {
     if (!period_ms) period_ms = rgb_builtin_default_period(effect);
     const int count = cols * rows;
     const bool oneshot = effect == RGB_BUILTIN_SUNRISE || effect == RGB_BUILTIN_SUNSET ||
@@ -217,16 +221,55 @@ bool rgb_builtin_render(RgbBuiltinEffect effect, uint64_t elapsed_ms, uint32_t p
     const int max_x = cols - 1, max_y = rows - 1;
     const unsigned max_radius = integer_sqrt((unsigned)(max_x * max_x + max_y * max_y));
 
+    static const RgbEffectPixel default_sun[] = {
+        {180, 8, 0}, {255, 35, 0}, {255, 110, 8}, {255, 190, 70}, {255, 235, 190}
+    };
+    static const RgbEffectPixel default_aurora[] = {
+        {0, 220, 105}, {0, 145, 95}, {10, 35, 180},
+        {190, 0, 255}, {220, 0, 255}, {110, 0, 185}, {55, 0, 100}
+    };
+    static const RgbEffectPixel default_aurora_warm[] = {
+        {35, 175, 255}, {255, 220, 0}, {255, 150, 0}, {255, 55, 0}, {180, 15, 0}
+    };
+    static const RgbEffectPixel default_fire[] = {
+        {0, 0, 0}, {100, 0, 0}, {230, 28, 0}, {255, 130, 0}, {255, 235, 130}
+    };
+    static const RgbEffectPixel default_lava[] = {
+        {255, 5, 0}, {255, 45, 0}, {255, 170, 0}, {255, 20, 25}, {255, 5, 0}
+    };
+    static const RgbEffectPixel default_ocean[] = {
+        {0, 2, 15}, {0, 24, 80}, {0, 95, 155}, {0, 190, 195}, {180, 255, 245}
+    };
+    static const RgbEffectPixel default_rainbow[12] = {
+        {255, 240, 0}, {255, 175, 0}, {0, 150, 255}, {160, 0, 255},
+        {255, 0, 170}, {0, 255, 220}, {160, 255, 0}, {255, 150, 0},
+        {0, 205, 255}, {225, 0, 255}, {255, 205, 0}, {0, 255, 160}
+    };
+
+    /* Выбор палитры: пользовательская или дефолтная для эффекта.
+       Минимум 2 стопа; меньше -- игнорируем и берём дефолт. */
+    const RgbEffectPixel *sun = default_sun;
+    const RgbEffectPixel *aurora = default_aurora;
+    const RgbEffectPixel *aurora_warm = default_aurora_warm;
+    const RgbEffectPixel *fire = default_fire;
+    const RgbEffectPixel *lava = default_lava;
+    const RgbEffectPixel *ocean = default_ocean;
+    const RgbEffectPixel *rainbow_pal = default_rainbow;
+    int sun_count = 5, aurora_count = 7, aurora_warm_count = 5, fire_count = 5;
+    int lava_count = 5, ocean_count = 5, rainbow_count = 12;
+
+    if (palette_count >= 2) {
+        sun = palette; sun_count = palette_count;
+        aurora = aurora_warm = fire = lava = ocean = palette;
+        aurora_count = aurora_warm_count = fire_count = lava_count = ocean_count = palette_count;
+        rainbow_pal = palette; rainbow_count = palette_count;
+    }
+
     RgbEffectPixel rainbow_from = {}, rainbow_to = {};
     const int rainbow_width = 80;
     int rainbow_front = 0;
     unsigned rainbow_level = 255;
     if (effect == RGB_BUILTIN_RAINBOW_WAVES) {
-        static const RgbEffectPixel palette[12] = {
-            {255, 240, 0}, {255, 175, 0}, {0, 150, 255}, {160, 0, 255},
-            {255, 0, 170}, {0, 255, 220}, {160, 255, 0}, {255, 150, 0},
-            {0, 205, 255}, {225, 0, 255}, {255, 205, 0}, {0, 255, 160}
-        };
         const uint64_t pair_ms = (uint64_t)period_ms * 2;
         const uint64_t pair = elapsed_ms / pair_ms;
         uint64_t position = elapsed_ms % pair_ms;
@@ -241,8 +284,8 @@ bool rgb_builtin_render(RgbBuiltinEffect effect, uint64_t elapsed_ms, uint32_t p
             ++cycle;
         }
         int hue_shift = rainbow_variation(elapsed_ms, period_ms, random_seed, 4, -10, 10);
-        rainbow_from = rainbow_shift_color(palette[rainbow_color_index(cycle, random_seed)], hue_shift);
-        rainbow_to = rainbow_shift_color(palette[rainbow_color_index(cycle + 1, random_seed)], hue_shift);
+        rainbow_from = rainbow_shift_color(rainbow_pal[rainbow_color_index(cycle, random_seed, rainbow_count)], hue_shift);
+        rainbow_to = rainbow_shift_color(rainbow_pal[rainbow_color_index(cycle + 1, random_seed, rainbow_count)], hue_shift);
         float time = (float)position / (float)duration;
         float motion = time <= 0.25f ? 0.0f : time >= 0.75f ? 1.0f : (time - 0.25f) * 2.0f;
         float front = motion * (255 + rainbow_width) - rainbow_width / 2.0f;
@@ -252,33 +295,13 @@ bool rgb_builtin_render(RgbBuiltinEffect effect, uint64_t elapsed_ms, uint32_t p
         rainbow_level = (unsigned)rainbow_variation(elapsed_ms, period_ms, random_seed, 5, 225, 255);
     }
 
-    static const RgbEffectPixel sun[] = {
-        {180, 8, 0}, {255, 35, 0}, {255, 110, 8}, {255, 190, 70}, {255, 235, 190}
-    };
-    static const RgbEffectPixel aurora[] = {
-        {0, 220, 105}, {0, 145, 95}, {10, 35, 180},
-        {190, 0, 255}, {220, 0, 255}, {110, 0, 185}, {55, 0, 100}
-    };
-    static const RgbEffectPixel aurora_warm[] = {
-        {35, 175, 255}, {255, 220, 0}, {255, 150, 0}, {255, 55, 0}, {180, 15, 0}
-    };
-    static const RgbEffectPixel fire[] = {
-        {0, 0, 0}, {100, 0, 0}, {230, 28, 0}, {255, 130, 0}, {255, 235, 130}
-    };
-    static const RgbEffectPixel lava[] = {
-        {255, 5, 0}, {255, 45, 0}, {255, 170, 0}, {255, 20, 25}, {255, 5, 0}
-    };
-    static const RgbEffectPixel ocean[] = {
-        {0, 2, 15}, {0, 24, 80}, {0, 95, 155}, {0, 190, 195}, {180, 255, 245}
-    };
-
     for (int i = 0; i < count; ++i) {
         const int x = i % cols;
         const int y = i / cols;
         RgbEffectPixel c = base[i];
         if (effect == RGB_BUILTIN_SUNRISE || effect == RGB_BUILTIN_SUNSET) {
             unsigned p = effect == RGB_BUILTIN_SUNSET ? 255 - progress : progress;
-            c = gradient(sun, 5, p);
+            c = gradient(sun, sun_count, p);
             c.r = (uint8_t)((unsigned)c.r * p / 255);
             c.g = (uint8_t)((unsigned)c.g * p / 255);
             c.b = (uint8_t)((unsigned)c.b * p / 255);
@@ -296,9 +319,9 @@ bool rgb_builtin_render(RgbBuiltinEffect effect, uint64_t elapsed_ms, uint32_t p
             unsigned a = triangle(phase + x * 31 + y * 11);
             unsigned b = triangle(phase * 2 + x * 13 + y * 37 + 170);
             if (effect == RGB_BUILTIN_AURORA_WARM)
-                c = gradient(aurora_warm, 5, (a * 2 + b) / 3);
+                c = gradient(aurora_warm, aurora_warm_count, (a * 2 + b) / 3);
             else
-                c = gradient(aurora, 7, (a * 2 + b) / 3);
+                c = gradient(aurora, aurora_count, (a * 2 + b) / 3);
         } else if (effect == RGB_BUILTIN_FIRE) {
             int height = rows > 1 ? y : x;
             int extent = rows > 1 ? rows : cols;
@@ -306,23 +329,23 @@ bool rgb_builtin_render(RgbBuiltinEffect effect, uint64_t elapsed_ms, uint32_t p
             unsigned b = noise((unsigned)x, (unsigned)y, tick + 1);
             unsigned flicker = mix((uint8_t)a, (uint8_t)b, part);
             unsigned heat = (150 + flicker * 105 / 255) * (unsigned)(extent - height) / (unsigned)extent;
-            c = gradient(fire, 5, heat);
+            c = gradient(fire, fire_count, heat);
         } else if (effect == RGB_BUILTIN_LAVA) {
             unsigned level = 26 + (unsigned)(255 - sine(wave_time + 64)) * 229 / 510;
-            c = scale(gradient(lava, 5, wave_time), level);
+            c = scale(gradient(lava, lava_count, wave_time), level);
         } else if (effect == RGB_BUILTIN_WATERFALL) {
             int position = rows > 1 ? y : x;
             int extent = rows > 1 ? rows : cols;
             unsigned distance = extent > 1 ? (unsigned)position * 256 / (unsigned)(extent - 1) : 0;
             unsigned flow = distance - wave_time;
             unsigned value = (unsigned)(sine(flow) + sine(flow * 2 + x * 9 + 35) + 510) / 4;
-            c = gradient(ocean, 5, value);
+            c = gradient(ocean, ocean_count, value);
         } else if (effect == RGB_BUILTIN_RIPPLE || effect == RGB_BUILTIN_WAVE_2D) {
             int dx = 2 * x - max_x, dy = 2 * y - max_y;
             unsigned radius = max_radius ? integer_sqrt((unsigned)(dx * dx + dy * dy)) * 255 / max_radius : 0;
             if (effect == RGB_BUILTIN_RIPPLE) {
                 unsigned value = (unsigned)(sine(radius * 2 - wave_time) + 255) / 2;
-                c = gradient(ocean, 5, value);
+                c = gradient(ocean, ocean_count, value);
             } else {
                 unsigned angle = angle8(dx, dy);
                 int waves = sine(radius * 2 - wave_time) + sine(angle * 2 + wave_time);

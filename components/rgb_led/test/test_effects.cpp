@@ -334,6 +334,39 @@ extern "C" int test_effects() {
         }
     }
 
+    /* Кастомная палитра: rainbow_waves с двумя цветами */
+    const RgbEffectPixel two_color[] = {{255, 0, 0}, {0, 0, 255}};
+    bool saw_red = false, saw_blue = false;
+    for (int t = 0; t < 5120; t += 80) {
+        rgb_builtin_render(RGB_BUILTIN_RAINBOW_WAVES, t, 2560, 1, 1, 0, false,
+                           &single, &result, 0, two_color, 2);
+        if (result.r > result.g && result.r > result.b) saw_red = true;
+        if (result.b > result.g && result.b > result.r) saw_blue = true;
+    }
+    if (!saw_red || !saw_blue) return 63;
+
+    /* Кастомная палитра fire: всё поле должно быть красно-синим, зелёный отсутствует */
+    RgbEffectPixel fire_base[25] = {}, fire_out[25];
+    rgb_builtin_render(RGB_BUILTIN_FIRE, 500, 2000, 5, 5, 0, false,
+                       fire_base, fire_out, 0, two_color, 2);
+    for (int i = 0; i < 25; ++i) {
+        if (fire_out[i].g != 0) return 64;
+        if (fire_out[i].r == 0 && fire_out[i].b == 0) return 65;
+    }
+
+    /* Кастомная палитра aurora: должен появиться и красный, и синий оттенки */
+    bool aurora_red = false, aurora_blue = false;
+    RgbEffectPixel aurora_base2[64] = {}, aurora_frame2[64];
+    for (int t = 0; t < 8000; t += 250) {
+        rgb_builtin_render(RGB_BUILTIN_AURORA, t, 8000, 8, 8, 0, false,
+                           aurora_base2, aurora_frame2, 0, two_color, 2);
+        for (int i = 0; i < 64; ++i) {
+            if (aurora_frame2[i].r > aurora_frame2[i].b && aurora_frame2[i].g == 0) aurora_red = true;
+            if (aurora_frame2[i].b > aurora_frame2[i].r && aurora_frame2[i].g == 0) aurora_blue = true;
+        }
+    }
+    if (!aurora_red || !aurora_blue) return 66;
+
     const RgbBuiltinEffect effects[] = {RGB_BUILTIN_LAVA, RGB_BUILTIN_WATERFALL,
         RGB_BUILTIN_RIPPLE, RGB_BUILTIN_WAVE_2D, RGB_BUILTIN_RAINBOW_WAVES};
     for (RgbBuiltinEffect effect : effects) {
