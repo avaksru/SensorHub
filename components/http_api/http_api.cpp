@@ -2570,7 +2570,6 @@ static int find_single_changed_sensor(const std::vector<SensorConfig> &prev,
         const SensorConfig &p = prev[kv.second];
         const SensorConfig &c = cur[cur_idx[kv.first]];
         if (sensor_struct_equal(p, c) && sensor_values_equal(p, c)) {
-            ESP_LOGI(TAG, "find_single_changed_sensor: %s unchanged", kv.first.c_str());
             continue;
         }
         ESP_LOGI(TAG, "find_single_changed_sensor: %s CHANGED", kv.first.c_str());

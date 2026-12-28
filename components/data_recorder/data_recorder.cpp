@@ -279,8 +279,6 @@ static esp_err_t flush_pending_raw_points_locked(void) {
             it = s_pending_raw_points.erase(it);
             continue;
         }
-        ESP_LOGI(TAG, "flushed %u raw points for %s.%s",
-                 (unsigned)it->second.size(), it->first.first.c_str(), it->first.second.c_str());
         it = s_pending_raw_points.erase(it);
     }
     return ESP_OK;
@@ -903,7 +901,6 @@ esp_err_t data_recorder_run_cleanup(void) {
     size_t fs_total = 0, fs_used = 0;
     if (storage_littlefs_usage(&fs_total, &fs_used) != ESP_OK || fs_total == 0) return ESP_FAIL;
     unsigned pct = (unsigned)((uint64_t)fs_used * 100ULL / (uint64_t)fs_total);
-    ESP_LOGI(TAG, "cleanup: fs used %u%% (%u/%u)", pct, (unsigned)fs_used, (unsigned)fs_total);
     std::vector<RecorderItem> items;
     data_recorder_get_config(items);
     bool critical = pct >= FS_PRESSURE_CRITICAL_PCT;
@@ -912,6 +909,7 @@ esp_err_t data_recorder_run_cleanup(void) {
     s_space_low = critical || write_failing;
     if (!warn && !critical && !write_failing) return ESP_OK;
 
+    bool any_shrunk = false;
     for (auto &it : items) {
         uint32_t target_raw = it.max_raw_points;
         uint32_t target_hour = it.max_hour_points;
@@ -930,12 +928,14 @@ esp_err_t data_recorder_run_cleanup(void) {
             if (target_hour > MIN_HOUR_POINTS) target_hour = MIN_HOUR_POINTS;
         }
         if (target_raw != it.max_raw_points) {
+            any_shrunk = true;
             ESP_LOGW(TAG, "shrinking raw %s.%s: %u -> %u", it.sensor.c_str(), it.attr.c_str(),
                      (unsigned)it.max_raw_points, (unsigned)target_raw);
             shrink_raw_file(it.sensor, it.attr, target_raw);
             it.max_raw_points = target_raw;
         }
         if (target_hour != it.max_hour_points) {
+            any_shrunk = true;
             ESP_LOGW(TAG, "shrinking hour %s.%s: %u -> %u", it.sensor.c_str(), it.attr.c_str(),
                      (unsigned)it.max_hour_points, (unsigned)target_hour);
             shrink_hour_file(it.sensor, it.attr, target_hour);
@@ -948,7 +948,11 @@ esp_err_t data_recorder_run_cleanup(void) {
         ++s_items_generation;
     }
     data_recorder_save_config();
-    if (critical || write_failing) ESP_LOGW(TAG, "space pressure/write failure: recorder history reduced");
+    if (any_shrunk) {
+        ESP_LOGI(TAG, "cleanup: fs used %u%% (%u/%u)", pct, (unsigned)fs_used, (unsigned)fs_total);
+    }
+    if (critical || write_failing)
+        ESP_LOGW(TAG, "space pressure/write failure%s", any_shrunk ? ": recorder history reduced" : "");
     return ESP_OK;
 }
 
