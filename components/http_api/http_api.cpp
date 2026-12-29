@@ -1175,7 +1175,7 @@ static void ota_github_task(void *arg) {
     cfg.event_handler = ota_http_event;    /* тело образа — через HTTP_EVENT_ON_DATA */
     cfg.timeout_ms = 15000;                /* коннект, чтение порции, пауза CDN */
     cfg.buffer_size = 8192;                /* длинные заголовки GitHub release-assets могут превысить 4 КБ */
-    cfg.buffer_size_tx = 512;
+    cfg.buffer_size_tx = 2048;              /* подписанный URL GitHub CDN целиком уходит в request line */
     cfg.max_redirection_count = 8;         /* github.com → release-assets (+ запас) */
     cfg.keep_alive_enable = false;         /* одноразовое соединение */
 #ifdef CONFIG_MBEDTLS_CERTIFICATE_BUNDLE
