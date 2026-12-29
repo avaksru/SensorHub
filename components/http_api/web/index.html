@@ -150,12 +150,20 @@ select option{background:var(--background-main);color:var(--color-main)}
 #smodal .toggles .sw{min-height:40px}
 .tile .sw{display:flex;align-items:center;gap:8px;font-size:.72rem;color:var(--color-highlight);cursor:pointer}
 .tile .sw span{font-size:.72rem}
+.tile .power-toggle{justify-content:space-between;min-height:32px;font-size:.9rem}
+.tile .power-toggle span{font-size:inherit;color:var(--color-shade)}
+.tile .power-toggle .tk{width:29px;height:17px;background:var(--range-main)}
+.tile .power-toggle .tk::after{top:2px;left:2px;width:13px;height:13px;background:#fff}
+.tile .power-toggle input:checked+.tk{background:#0878f9}
+.tile .power-toggle input:checked+.tk::after{left:14px}
+.tile .power-toggle input:focus-visible+.tk{outline:2px solid var(--color-warning);outline-offset:2px;box-shadow:none}
+.tile .power-toggle input:disabled+.tk,.tile .power-toggle input[aria-disabled=true]+.tk{opacity:.6}
 .tile .ot-flag-toggle{justify-content:space-between;min-height:32px;font-size:.9rem}
 .tile .ot-flag-toggle span{font-size:inherit;color:var(--color-shade)}
 .tile .ot-flag-toggle small{margin-left:auto;color:var(--color-shade)}
 .tile .ot-flag-toggle input:focus-visible+.tk{outline:2px solid var(--color-warning);outline-offset:2px}
 .tile .ot-flag-toggle input:disabled+.tk,.tile .ot-flag-toggle input[aria-disabled=true]+.tk{opacity:.6}
-@media(pointer:coarse){.tile .ot-flag-toggle{min-height:44px}}
+@media(pointer:coarse){.tile .ot-flag-toggle,.tile .power-toggle{min-height:44px}}
 .act{display:flex;gap:10px;flex-wrap:wrap;margin-top:8px}
 .b{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:30px;padding:0 14px;border:1px solid var(--border-main);border-radius:var(--border-radius);font:inherit;font-size:.93rem;font-weight:600;text-transform:uppercase;color:var(--color-main);cursor:pointer;background:var(--background-shade);transition:.15s}
 .b:hover:enabled{background:var(--background-hover);color:var(--color-highlight)}
@@ -1472,7 +1480,7 @@ function render(){
       const teleColor='#'+[red,green,blue].map(v=>Math.round(v).toString(16).padStart(2,'0')).join('');
       const draft=rgbDraft.get(s.id);
       const color=draft&&draft.toLowerCase()!==teleColor.toLowerCase()?draft:teleColor;
-      body='<div class="rgb-card"><label class="sw"><span>Питание</span><input type="checkbox" role="switch" class="rgb-power" data-rgb="'+H(s.id)+'"'+(power?' checked':'')+'><i class="tk"></i></label>'
+      body='<div class="rgb-card"><label class="sw power-toggle"><span>Питание</span><input type="checkbox" role="switch" class="rgb-power" data-rgb="'+H(s.id)+'"'+(power?' checked':'')+'><i class="tk"></i></label>'
         +'<label class="rgb-level"><span>Яркость <b>'+Math.round(level)+'%</b></span><input type="range" min="0" max="100" value="'+Math.round(level)+'" class="rgb-bright" data-rgb="'+H(s.id)+'" aria-label="Яркость RGB LED" style="--rgb-progress:'+Math.round(level)+'%"></label>'
         +'<label class="rgb-color"><span>Цвет</span><span class="rgb-color-wrap" data-rgb="'+H(s.id)+'" data-color="'+color+'" aria-label="Цвет RGB LED"></span></label></div>';
     }else if(s.driver==='virtual'&&s.type==='INPUT'){
@@ -1484,7 +1492,7 @@ function render(){
     }else if(s.driver==='virtual'&&s.type==='SWITCH'){
       /* программный переключатель — кнопка уже есть в заголовке; под ней нет числовых атрибутов */
       const state=!!((tele[s.id]||{}).state);
-      body='<div class="kv"><span>state</span><b>'+(state?'ВКЛ':'ВЫКЛ')+'</b></div>';
+      body='';
     }else if(s.driver==='virtual'&&s.type==='THERMOSTAT_H'){
       const td=tele[s.id]||{};
       const running=!!td.running;
@@ -1572,7 +1580,7 @@ function render(){
         if(s.driver==='opentherm'&&s.type==='OPENTHERM'&&Object.prototype.hasOwnProperty.call(OT_FLAG_LABELS,a)){
           const key=otFlagKey(s.id,a),pending=otFlagPending.has(key),checked=pending?otFlagPending.get(key):!!v;
           const disabled=s.opentherm_write_enabled===false;
-          return '<label class="ot-flag-toggle sw"><span>'+H(OT_FLAG_LABELS[a])+'</span>'+(pending?'<small>ожидание</small>':'')+'<input type="checkbox" role="switch" class="ot-flag-control" data-s="'+H(s.id)+'" data-a="'+H(a)+'"'+(checked?' checked':'')+(disabled?' disabled title="Запись запрещена"':pending?' aria-disabled="true" title="Ожидание ответа"':'')+'><i class="tk"></i></label>';
+          return '<label class="ot-flag-toggle sw power-toggle"><span>'+H(OT_FLAG_LABELS[a])+'</span>'+(pending?'<small>ожидание</small>':'')+'<input type="checkbox" role="switch" class="ot-flag-control" data-s="'+H(s.id)+'" data-a="'+H(a)+'"'+(checked?' checked':'')+(disabled?' disabled title="Запись запрещена"':pending?' aria-disabled="true" title="Ожидание ответа"':'')+'><i class="tk"></i></label>';
         }
         // Для OpenTherm read-only индикаторов используем человекочитаемую подпись
         let displayName=a;
@@ -2061,7 +2069,7 @@ const ctlBtn=(k,t)=>{const s=cfg.sensors.find(x=>x.id===k);
   const ok=s&&((s.driver==='builtin'&&s.type==='PIN')||(s.driver==='virtual'&&s.type==='SWITCH'));
   if(!ok)return '';
   const v=((t[k]||{}).state||0)?1:0;
-  return ' <button class="ctl'+(v?' on':'')+'" data-c="'+H(k)+'" title="Переключить элемент">'+(v?'ВКЛ':'ВЫКЛ')+'</button>'};
+  return '<label class="sw power-toggle"><span>Питание</span><input type="checkbox" role="switch" class="ctl" data-c="'+H(k)+'"'+(v?' checked':'')+'><i class="tk"></i></label>'};
 async function loadTele(){
   const nextTele=await api('/api/telemetry?raw=1');
   if(nextTele)tele=nextTele;
@@ -2128,8 +2136,8 @@ $('tiles').onclick=e=>{
   }
   const ctl=e.target.closest('.ctl');
   if(ctl){
-    const id=ctl.dataset.c,cur=((tele[id]||{}).state||0)?1:0;
-    POST('/api/control',{id,value:cur?0:1}).then(r=>r?loadTele():toast('⚠ Не удалось переключить'));
+    const id=ctl.dataset.c;
+    POST('/api/control',{id,value:ctl.checked?1:0}).then(r=>r?loadTele():toast('⚠ Не удалось переключить'));
     return
   }
   const rgbPower=e.target.closest('.rgb-power');

@@ -49,6 +49,9 @@ struct OtPending {
 };
 static std::mutex s_ot_pending_mutex;
 static std::vector<OtPending> s_ot_pending;
+/* Последнее успешно опубликованное состояние цифрового входа GPIO. */
+static std::mutex s_gpio_state_mutex;
+static std::map<std::string, bool> s_gpio_published_states;
 
 static std::string make_device_name(const std::string &prefix, const std::string &chip_id) {
     if (chip_id.length() >= 6)
@@ -146,6 +149,15 @@ static bool ot_status_flag_writable(const SensorConfig &cfg, const std::string &
     return true;
 }
 
+static bool ot_status_flag_toggleable(const SensorConfig &cfg, const std::string &attr) {
+    if (cfg.driver != "opentherm" || cfg.type != "OPENTHERM") return false;
+    const int bit = ot_status_flag_bit(attr);
+    if (bit < 0) return false;
+    // В web статусные флаги отображаются как переключатели; видимость дополнительных флагов
+    // контролируется настройкой карточки, а возможность записи — отдельно.
+    return bit <= 1 || (cfg.opentherm_status_visible & (1u << bit));
+}
+
 static std::vector<std::string> thermostat_attr_list(const SensorConfig &cfg) {
     if (cfg.type == "THERMOSTAT_H")
         return {"temperature", "target", "hysteresis", "state", "running"};
@@ -202,7 +214,7 @@ static const char *expose_type(const SensorConfig &cfg, const std::string &attr)
         if (attr == "color") return "color";
     }
     if (ot_writable(cfg, attr)) return "number";
-    if (ot_status_flag_writable(cfg, attr)) return "toggle";
+    if (ot_status_flag_toggleable(cfg, attr)) return "toggle";
     if (cfg.driver == "builtin" && cfg.type == "PIN") return "toggle";
     if (cfg.driver == "virtual" && cfg.type == "SWITCH") return "toggle";
     if (cfg.driver == "virtual" && cfg.type == "INPUT") return "number";
@@ -544,8 +556,7 @@ void homed_discovery_publish_layout() {
 
             cJSON *opt = cJSON_CreateObject();
             cJSON_AddStringToObject(opt, "title", title.c_str());
-            if (strcmp(type, "toggle") != 0)
-                cJSON_AddStringToObject(opt, "type", type);
+            cJSON_AddStringToObject(opt, "type", type);
             if (is_number) {
                 double num_min = cfg.min, num_max = cfg.max, num_step = cfg.step;
                 if (is_rgb_led(cfg) && attr == "level") {
@@ -674,6 +685,7 @@ void homed_discovery_publish_telemetry(
     if (!root) { ESP_LOGW(TAG, "telemetry JSON allocation failed; skipping publish"); return; }
     bool has_data = false;
     bool polled_has_data = false;
+    std::map<std::string, bool> gpio_state_updates;
 
     unsigned int endpoint_index = 0;  /* общий индекс управляемых endpoint'ов: switch_N и light[_N] */
 
@@ -807,6 +819,17 @@ void homed_discovery_publish_telemetry(
 
             auto vit = data_map.find(attr);
             if (vit != data_map.end()) {
+                if (cfg.driver == "builtin" && cfg.type == "GPIO_IN" && attr == "state") {
+                    const bool state_on = vit->second != 0.0f;
+                    bool changed = false;
+                    {
+                        std::lock_guard<std::mutex> lock(s_gpio_state_mutex);
+                        auto previous = s_gpio_published_states.find(cfg.id);
+                        changed = previous == s_gpio_published_states.end() || previous->second != state_on;
+                    }
+                    if (!changed) continue;
+                    gpio_state_updates[cfg.id] = state_on;
+                }
                 if (cfg.driver == "opentherm" && cfg.type == "OPENTHERM" && is_ot_status_attribute(attr)) {
                     cJSON_AddStringToObject(root, key.c_str(), vit->second != 0.0f ? "on" : "off");
                 } else {
@@ -847,7 +870,11 @@ void homed_discovery_publish_telemetry(
     if (has_data && polled_has_data) {
         char *str = cJSON_PrintUnformatted(root);
         if (str) {
-            mqtt_manager_publish(s_fd_topic, str);
+            if (mqtt_manager_publish(s_fd_topic, str) == ESP_OK && !gpio_state_updates.empty()) {
+                std::lock_guard<std::mutex> lock(s_gpio_state_mutex);
+                for (const auto &state : gpio_state_updates)
+                    s_gpio_published_states[state.first] = state.second;
+            }
             cJSON_free(str);
         }
     }
@@ -1492,6 +1519,10 @@ static void availability_timer_cb(void *arg) {
 void homed_discovery_init(const SensorManager *manager, const HomedDiscoveryConfig &cfg) {
     s_manager = manager;
     s_cfg = cfg;
+    {
+        std::lock_guard<std::mutex> lock(s_gpio_state_mutex);
+        s_gpio_published_states.clear();
+    }
     ensure_topics();
 
     s_layout_pending = true;
