@@ -19,6 +19,7 @@
 #include "adapter_lua.h"
 #include "adapter_virtual.h"
 #include "adapter_opentherm.h"
+#include "adapter_rgb_led.h"
 #include "opentherm_state.h"
 #include "virtual_state.h"
 #include "app_config.h"
@@ -43,8 +44,29 @@
 #include <memory>
 #include <mutex>
 #include <algorithm>
+#include <set>
 
 static const char *TAG = "sensor_manager";
+
+static void save_rgb_state(const std::string &id, bool persist, const SensorDataMap &data) {
+    if (!persist) return;
+    auto value = [&data](const char *key, float fallback) {
+        auto it = data.find(key);
+        return it == data.end() ? fallback : it->second;
+    };
+    cJSON *saved = cJSON_CreateObject();
+    if (!saved) return;
+    cJSON_AddBoolToObject(saved, "power", value("state", 0) != 0);
+    cJSON_AddNumberToObject(saved, "brightness", value("level", 100));
+    cJSON_AddNumberToObject(saved, "red", value("red", 255));
+    cJSON_AddNumberToObject(saved, "green", value("green", 255));
+    cJSON_AddNumberToObject(saved, "blue", value("blue", 255));
+    char *json = cJSON_PrintUnformatted(saved);
+    cJSON_Delete(saved);
+    if (!json) return;
+    virtual_state_set(id, json, true);
+    cJSON_free(json);
+}
 
 /* Такт цикла опроса, мс: с этой частотой проверяется, истёк ли период
    (poll_interval_ms) каждого датчика. Точность соблюдения периода — до 500 мс. */
@@ -89,9 +111,46 @@ bool sensor_manager_validate_opentherm(const SensorSystemConfig &cfg, std::strin
                        other.driver == "jhm1200") {
                 conflicts = other.sda_gpio == rx || other.sda_gpio == tx ||
                             other.scl_gpio == rx || other.scl_gpio == tx;
+            } else if (other.driver == "rgb" && other.type == "RGB_LED") {
+                conflicts = other.rgb_mode == "pwm"
+                    ? (other.rgb_r_gpio == rx || other.rgb_r_gpio == tx ||
+                       other.rgb_g_gpio == rx || other.rgb_g_gpio == tx ||
+                       other.rgb_b_gpio == rx || other.rgb_b_gpio == tx)
+                    : (other.gpio == rx || other.gpio == tx);
             }
             if (conflicts) {
                 error = ot.id + ": GPIO conflicts with " + other.id;
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+static bool validate_rgb_led_pins(const SensorSystemConfig &cfg, std::string &error) {
+    std::set<int> used;
+    const auto available = gpio_map_available();
+    for (const auto &sensor : cfg.sensors) {
+        if (sensor.driver != "rgb" || sensor.type != "RGB_LED") continue;
+        if ((sensor.rgb_mode != "pwm" && sensor.rgb_mode != "ws2812") ||
+            sensor.rgb_count < 1 || sensor.rgb_count > RGB_LED_MAX_COUNT ||
+            !std::isfinite(sensor.rgb_brightness) || sensor.rgb_brightness < 0 || sensor.rgb_brightness > 100) {
+            error = sensor.id + ": invalid RGB configuration";
+            return false;
+        }
+        const int pin_count = sensor.rgb_mode == "pwm" ? 3 : 1;
+        const int actual[3] = {sensor.rgb_mode == "pwm" ? sensor.rgb_r_gpio : sensor.gpio,
+                               sensor.rgb_mode == "pwm" ? sensor.rgb_g_gpio : -1,
+                               sensor.rgb_mode == "pwm" ? sensor.rgb_b_gpio : -1};
+        for (int i = 0; i < pin_count; ++i) {
+            const int pin = actual[i];
+            if (!GPIO_IS_VALID_OUTPUT_GPIO(pin) ||
+                std::find(available.begin(), available.end(), pin) == available.end()) {
+                error = sensor.id + ": invalid RGB GPIO";
+                return false;
+            }
+            if (!used.insert(pin).second) {
+                error = sensor.id + ": RGB GPIO conflicts with another RGB LED";
                 return false;
             }
         }
@@ -123,6 +182,8 @@ static std::unique_ptr<GenericSensor> createSensor(const SensorConfig &cfg) {
         if (cfg.type == "PIN")      return std::make_unique<BuiltinPinAdapter>();   /* управление выходом */
         if (cfg.type == "GPIO_IN")  return std::make_unique<BuiltinGpioInAdapter>();/* чтение входа */
     }
+    if (cfg.driver == "rgb" && cfg.type == "RGB_LED")
+        return std::make_unique<RgbLedAdapter>();
     if (cfg.driver == "onewire") {
         if (cfg.type == "DS18B20") return std::make_unique<Ds18b20Adapter>();
     }
@@ -217,7 +278,28 @@ SensorManager::~SensorManager() {
 }
 
 bool SensorManager::reload(const SensorSystemConfig &cfg) {
+    const auto available_gpios = gpio_map_available();
+    const auto valid_rgb_gpio = [&available_gpios](int pin) {
+        return GPIO_IS_VALID_OUTPUT_GPIO(pin) &&
+               std::find(available_gpios.begin(), available_gpios.end(), pin) != available_gpios.end();
+    };
+    for (const auto &sc : cfg.sensors) {
+        if (sc.driver != "rgb" || sc.type != "RGB_LED") continue;
+        if ((sc.rgb_mode != "pwm" && sc.rgb_mode != "ws2812") ||
+            sc.rgb_count < 1 || sc.rgb_count > RGB_LED_MAX_COUNT ||
+            !std::isfinite(sc.rgb_brightness) || sc.rgb_brightness < 0 || sc.rgb_brightness > 100 ||
+            (sc.rgb_mode == "ws2812" && !valid_rgb_gpio(sc.gpio)) ||
+            (sc.rgb_mode == "pwm" && (!valid_rgb_gpio(sc.rgb_r_gpio) || !valid_rgb_gpio(sc.rgb_g_gpio) || !valid_rgb_gpio(sc.rgb_b_gpio) ||
+                                      sc.rgb_r_gpio == sc.rgb_g_gpio || sc.rgb_r_gpio == sc.rgb_b_gpio || sc.rgb_g_gpio == sc.rgb_b_gpio))) {
+            ESP_LOGE(TAG, "invalid RGB LED configuration for %s", sc.id.c_str());
+            return false;
+        }
+    }
     std::string error;
+    if (!validate_rgb_led_pins(cfg, error)) {
+        ESP_LOGE(TAG, "sensor configuration: %s", error.c_str());
+        return false;
+    }
     if (!sensor_manager_validate_opentherm(cfg, error)) {
         ESP_LOGE(TAG, "sensor configuration: %s", error.c_str());
         return false;
@@ -364,7 +446,7 @@ bool SensorManager::reload(const SensorSystemConfig &cfg) {
 bool SensorManager::applySingleSensorDelta(const SensorSystemConfig &cfg,
                                            const std::string &id, bool added) {
     std::string error;
-    if (!sensor_manager_validate_opentherm(cfg, error)) {
+    if (!validate_rgb_led_pins(cfg, error) || !sensor_manager_validate_opentherm(cfg, error)) {
         ESP_LOGE(TAG, "sensor configuration: %s", error.c_str());
         return false;
     }
@@ -459,6 +541,12 @@ bool SensorManager::poll(std::map<std::string, SensorDataMap> &out, bool only_du
             latest_[s->id()] = data;
             if (has_text && !text_data.empty()) latest_text_[s->id()] = text_data;
             else latest_text_.erase(s->id());
+            for (const auto &sc : cfg_.sensors) {
+                if (sc.id == s->id() && sc.driver == "rgb" && sc.type == "RGB_LED") {
+                    save_rgb_state(sc.id, sc.persist, data);
+                    break;
+                }
+            }
             last_poll_ms_[s->id()] = now_ms;
         }
     }
@@ -489,6 +577,47 @@ bool SensorManager::setControl(const std::string &id, int value) {
         if (!s->setControl(value)) return false;
         /* сразу отражаем в кэше — телеметрия покажет состояние мгновенно */
         latest_[id]["state"] = (float)(value ? 1 : 0);
+        for (const auto &cfg : cfg_.sensors) {
+            if (cfg.id == id && cfg.driver == "rgb" && cfg.type == "RGB_LED") {
+                auto rgb = static_cast<RgbLedAdapter *>(s.get());
+                SensorDataMap state;
+                rgb->readData(state);
+                save_rgb_state(id, cfg.persist, state);
+                break;
+            }
+        }
+        notifyChanged(id);
+        return true;
+    }
+    return false;
+}
+
+bool SensorManager::setRgbControl(const std::string &id, bool powerSet, bool power,
+                                  bool brightnessSet, float brightness,
+                                  bool colorSet, uint8_t red, uint8_t green, uint8_t blue) {
+    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    bool configured = false;
+    bool persist = false;
+    for (const auto &cfg : cfg_.sensors) {
+        if (cfg.id == id && cfg.driver == "rgb" && cfg.type == "RGB_LED") {
+            configured = true;
+            persist = cfg.persist;
+            break;
+        }
+    }
+    if (!configured) return false;
+    for (auto &sensor : sensors_) {
+        if (sensor->id() != id) continue;
+        auto rgb = static_cast<RgbLedAdapter *>(sensor.get());
+        if (!rgb->setRgbControl(powerSet, power, brightnessSet, brightness,
+                                colorSet, red, green, blue)) return false;
+        SensorDataMap data;
+        SensorTextDataMap text;
+        rgb->readData(data);
+        rgb->readTextData(text);
+        latest_[id] = data;
+        latest_text_[id] = text;
+        save_rgb_state(id, persist, data);
         notifyChanged(id);
         return true;
     }

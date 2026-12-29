@@ -92,7 +92,15 @@ struct SensorConfig {
     /* Инверсия выхода для управляющих элементов (тип PIN): логической 1
        соответствует низкий уровень на пине (реле с активным LOW). */
     bool invert = false;
-    /* Сохранять состояние виртуального элемента (типы INPUT/SWITCH) в NVS:
+    /* RGB LED output. `rgb_mode` is `pwm` or `ws2812`; gpio is the WS2812
+       data pin and rgb_r/g/b are the three PWM channel pins. */
+    std::string rgb_mode = "ws2812";
+    int rgb_r_gpio = -1;
+    int rgb_g_gpio = -1;
+    int rgb_b_gpio = -1;
+    int rgb_count = 1;
+    float rgb_brightness = 100.0f;
+    /* Сохранять состояние виртуального элемента (INPUT/SWITCH) или RGB LED в NVS:
        только при persist=true изменение значения пишется в энергонезависимую
        память и переживает перезагрузку; иначе значение живёт в RAM (при
        перезагрузке элемент пустой). По умолчанию выключено. */

@@ -37,6 +37,16 @@ static cJSON *sensor_to_json(const SensorConfig &s) {
     cJSON_AddNumberToObject(o, "poll_interval_ms", s.poll_interval_ms);
     if (!s.script.empty()) cJSON_AddStringToObject(o, "script", s.script.c_str());
     if (s.gpio >= 0) cJSON_AddNumberToObject(o, "gpio", s.gpio);
+    if (s.driver == "rgb" && s.type == "RGB_LED") {
+        cJSON_AddStringToObject(o, "mode", s.rgb_mode.c_str());
+        cJSON_AddNumberToObject(o, "count", s.rgb_count);
+        cJSON_AddNumberToObject(o, "brightness", s.rgb_brightness);
+        if (s.rgb_mode == "pwm") {
+            cJSON_AddNumberToObject(o, "r_gpio", s.rgb_r_gpio);
+            cJSON_AddNumberToObject(o, "g_gpio", s.rgb_g_gpio);
+            cJSON_AddNumberToObject(o, "b_gpio", s.rgb_b_gpio);
+        }
+    }
     cJSON_AddNumberToObject(o, "ntc_mode", s.ntc_mode);
     cJSON_AddNumberToObject(o, "ntc_beta", s.ntc_beta);
     cJSON_AddNumberToObject(o, "ntc_r25_ohm", s.ntc_r25_ohm);
@@ -303,6 +313,12 @@ esp_err_t config_store_sensors_from_json(const std::string &json, SensorSystemCo
             if ((v = cJSON_GetObjectItem(item, "poll_interval_ms")) && cJSON_IsNumber(v)) s.poll_interval_ms = (uint32_t)v->valuedouble;
             if ((v = cJSON_GetObjectItem(item, "script")) && cJSON_IsString(v)) s.script = v->valuestring;
             if ((v = cJSON_GetObjectItem(item, "gpio")) && cJSON_IsNumber(v)) s.gpio = v->valueint;
+            if ((v = cJSON_GetObjectItem(item, "mode")) && cJSON_IsString(v)) s.rgb_mode = v->valuestring;
+            if ((v = cJSON_GetObjectItem(item, "count")) && cJSON_IsNumber(v)) s.rgb_count = v->valueint;
+            if ((v = cJSON_GetObjectItem(item, "brightness")) && cJSON_IsNumber(v)) s.rgb_brightness = (float)v->valuedouble;
+            if ((v = cJSON_GetObjectItem(item, "r_gpio")) && cJSON_IsNumber(v)) s.rgb_r_gpio = v->valueint;
+            if ((v = cJSON_GetObjectItem(item, "g_gpio")) && cJSON_IsNumber(v)) s.rgb_g_gpio = v->valueint;
+            if ((v = cJSON_GetObjectItem(item, "b_gpio")) && cJSON_IsNumber(v)) s.rgb_b_gpio = v->valueint;
             if ((v = cJSON_GetObjectItem(item, "ntc_mode")) && cJSON_IsNumber(v)) s.ntc_mode = v->valueint;
             if ((v = cJSON_GetObjectItem(item, "ntc_beta")) && cJSON_IsNumber(v)) s.ntc_beta = v->valueint;
             if ((v = cJSON_GetObjectItem(item, "ntc_r25_ohm")) && cJSON_IsNumber(v)) s.ntc_r25_ohm = v->valueint;

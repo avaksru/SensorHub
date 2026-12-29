@@ -39,6 +39,9 @@ public:
     /* Управление актюаторами (элементы типа PIN): value 1 = вкл, 0 = выкл.
        Возвращает false, если элемент не найден или не управляемый. */
     bool setControl(const std::string &id, int value);
+    bool setRgbControl(const std::string &id, bool powerSet, bool power,
+                       bool brightnessSet, float brightness,
+                       bool colorSet, uint8_t red, uint8_t green, uint8_t blue);
     bool openThermRequest(const std::string &sensor_id, unsigned int type,
                           unsigned int id, unsigned int data, uint32_t &ticket,
                           std::string &error) override;

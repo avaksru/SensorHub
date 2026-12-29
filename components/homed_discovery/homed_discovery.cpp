@@ -196,6 +196,11 @@ static bool thermostat_attr_limits(const SensorConfig &cfg, const std::string &a
 }
 
 static const char *expose_type(const SensorConfig &cfg, const std::string &attr) {
+    if (cfg.driver == "rgb" && cfg.type == "RGB_LED") {
+        if (attr == "state") return "toggle";
+        if (attr == "level") return "number";
+        if (attr == "color") return "color";
+    }
     if (ot_writable(cfg, attr)) return "number";
     if (ot_status_flag_writable(cfg, attr)) return "toggle";
     if (cfg.driver == "builtin" && cfg.type == "PIN") return "toggle";
@@ -241,11 +246,40 @@ static std::string expose_class(const std::string &attr) {
     return "";
 }
 
-static bool is_toggle_like(const SensorConfig &cfg) {
-    return (cfg.driver == "builtin" && cfg.type == "PIN") ||
-           (cfg.driver == "virtual" && cfg.type == "SWITCH") ||
-           (cfg.driver == "builtin" && cfg.type == "GPIO_IN");
+static bool is_rgb_led(const SensorConfig &cfg) {
+    return cfg.driver == "rgb" && cfg.type == "RGB_LED";
 }
+
+static bool is_switch_like(const SensorConfig &cfg) {
+    return (cfg.driver == "builtin" && cfg.type == "PIN") ||
+           (cfg.driver == "virtual" && cfg.type == "SWITCH");
+}
+
+/* Имя light-endpoint'а: slot 1 → "light", slot >1 → "light_<slot>".
+   slot — единый 1-based номер управляемого endpoint'а в порядке конфига. */
+static std::string rgb_expose_name(unsigned int slot) {
+    return slot == 1 ? "light" : "light_" + std::to_string(slot);
+}
+
+/* MQTT telemetry/control key с учётом slot: slot 1 → без суффикса, slot>1 → _<slot>. */
+static std::string rgb_telemetry_key(const std::string &base, unsigned int slot) {
+    return slot == 1 ? base : base + "_" + std::to_string(slot);
+}
+
+/* Единый 1-based slot среди управляемых endpoint'ов (switch/PIN + RGB LED).
+   Порядок должен совпадать с порядком в publish_layout/publish_telemetry. */
+static unsigned int controllable_slot(const std::vector<SensorConfig> &configs, const std::string &id) {
+    unsigned int slot = 0;
+    for (const auto &cfg : configs) {
+        if (!cfg.homed_discovery) continue;
+        if (is_switch_like(cfg) || is_rgb_led(cfg)) {
+            ++slot;
+            if (cfg.id == id) return slot;
+        }
+    }
+    return 0;
+}
+
 
 static bool string_to_bool(const std::string &s) {
     if (s.empty()) return false;
@@ -336,6 +370,19 @@ void homed_discovery_publish_layout() {
     const auto &readings = snapshot.readings;
     const auto &text_readings = snapshot.text_readings;
 
+    /* Старые версии RGB-проброса могли оставлять retained-телеметрию
+       в отдельном топике с ID сенсора. Удаляем такие записи: телеметрия
+       должна жить только в общем /fd/custom/<MAC> топике устройства. */
+    const size_t fd_topic_separator = s_fd_topic.rfind('/');
+    if (fd_topic_separator != std::string::npos) {
+        const std::string fd_device_prefix = s_fd_topic.substr(0, fd_topic_separator + 1);
+        for (const auto &cfg : configs) {
+            if (!cfg.homed_discovery || cfg.driver != "rgb" || cfg.type != "RGB_LED" ||
+                cfg.id.empty() || cfg.id == s_device_id) continue;
+            mqtt_manager_publish(fd_device_prefix + cfg.id, "", true);
+        }
+    }
+
     track_text_layout(configs, text_readings);
 
     cJSON *root = cJSON_CreateObject();
@@ -354,7 +401,7 @@ void homed_discovery_publish_layout() {
     cJSON *exposes = cJSON_CreateArray();
     cJSON *options = cJSON_CreateObject();
     cJSON *bindings = cJSON_CreateObject();
-    unsigned int switch_count = 0;
+    unsigned int endpoint_index = 0;  /* общий индекс управляемых endpoint'ов: switch_N и light[_N] */
 
     for (const auto &cfg : configs) {
         if (!cfg.homed_discovery) continue;
@@ -365,6 +412,27 @@ void homed_discovery_publish_layout() {
         auto text_it = text_readings.find(cfg.id);
         const SensorTextDataMap *text_data_map = nullptr;
         if (text_it != text_readings.end()) text_data_map = &text_it->second;
+
+        /* HOMEd custom: RGB LED — это light-endpoint с опциями level и color.
+           slot — единый 1-based номер управляемого endpoint'а (switch + RGB LED)
+           в порядке конфигурации. Это гарантирует уникальные MQTT-ключи
+           status[_N]/level[_N]/color[_N] для переключателей и light. */
+        if (is_rgb_led(cfg)) {
+            const unsigned int slot = ++endpoint_index;
+            std::string name = rgb_expose_name(slot);
+            cJSON_AddItemToArray(exposes, cJSON_CreateString(name.c_str()));
+
+            cJSON *light_options = cJSON_CreateArray();
+            cJSON_AddItemToArray(light_options, cJSON_CreateString("level"));
+            cJSON_AddItemToArray(light_options, cJSON_CreateString("color"));
+            cJSON_AddItemToObject(options, name.c_str(), light_options);
+
+            cJSON *bind = cJSON_CreateObject();
+            cJSON_AddStringToObject(bind, "inTopic", s_fd_topic.c_str());
+            cJSON_AddStringToObject(bind, "outTopic", s_td_topic.c_str());
+            cJSON_AddItemToObject(bindings, name.c_str(), bind);
+            continue;
+        }
 
         /* Список атрибутов: из текущих показаний, иначе из units конфига.
            Для виртуальных термостатов используем фиксированный список атрибутов,
@@ -466,7 +534,7 @@ void homed_discovery_publish_layout() {
             const bool toggle = strcmp(type, "toggle") == 0;
             const bool thermostat_cfg = is_thermostat(cfg);
             const bool use_switch_index = toggle && !thermostat_cfg && !is_ot_status_attribute(attr);
-            const unsigned int switch_index = use_switch_index ? ++switch_count : 0;
+            const unsigned int switch_index = use_switch_index ? ++endpoint_index : 0;
             std::string name = use_switch_index ? "switch_" + std::to_string(switch_index) : title;
             std::string binding_name = use_switch_index ? "status_" + std::to_string(switch_index) : name;
 
@@ -480,6 +548,9 @@ void homed_discovery_publish_layout() {
                 cJSON_AddStringToObject(opt, "type", type);
             if (is_number) {
                 double num_min = cfg.min, num_max = cfg.max, num_step = cfg.step;
+                if (is_rgb_led(cfg) && attr == "level") {
+                    num_min = 0; num_max = 100; num_step = 1;
+                }
                 if (thermostat_cfg) {
                     thermostat_attr_limits(cfg, attr, num_min, num_max, num_step);
                 }
@@ -536,6 +607,7 @@ void homed_discovery_publish_layout() {
             cJSON_AddStringToObject(bind, "inPattern", in_pattern.c_str());
 
             bool controllable = (cfg.driver == "builtin" && cfg.type == "PIN") ||
+                                is_rgb_led(cfg) ||
                                 (cfg.driver == "virtual" && cfg.type == "SWITCH") ||
                                 (cfg.driver == "virtual" && cfg.type == "INPUT");
             if (thermostat_cfg && thermostat_attr_controllable(cfg, attr))
@@ -595,6 +667,7 @@ void homed_discovery_publish_telemetry(
     const auto &configs = snapshot.configs;
     const auto &readings = snapshot.readings;
     const auto &text_readings = snapshot.text_readings;
+
     track_text_layout(configs, text_readings);
 
     cJSON *root = cJSON_CreateObject();
@@ -602,10 +675,12 @@ void homed_discovery_publish_telemetry(
     bool has_data = false;
     bool polled_has_data = false;
 
-    unsigned int switch_index = 0;
+    unsigned int endpoint_index = 0;  /* общий индекс управляемых endpoint'ов: switch_N и light[_N] */
 
     for (const auto &cfg : configs) {
         if (!cfg.homed_discovery) continue;
+        const bool rgb_led = is_rgb_led(cfg);
+        const bool switch_like = !rgb_led && is_switch_like(cfg);
         auto it = readings.find(cfg.id);
         if (it == readings.end()) continue;
         const bool was_polled = polled.find(cfg.id) != polled.end();
@@ -614,8 +689,8 @@ void homed_discovery_publish_telemetry(
         auto text_it = text_readings.find(cfg.id);
         const bool has_text = text_it != text_readings.end();
 
-        if (is_toggle_like(cfg)) {
-            ++switch_index;
+        if (switch_like) {
+            const unsigned int slot = ++endpoint_index;
             bool state_on = false;
             auto sit = data_map.find("state");
             if (sit != data_map.end()) {
@@ -625,10 +700,46 @@ void homed_discovery_publish_telemetry(
                 if (tsit != text_it->second.end())
                     state_on = string_to_bool(tsit->second);
             }
-            std::string key = "status_" + std::to_string(switch_index);
+            std::string key = "status_" + std::to_string(slot);
             cJSON_AddStringToObject(root, key.c_str(), state_on ? "on" : "off");
             has_data = true;
             if (was_polled) polled_has_data = true;
+            continue;
+        }
+
+        if (rgb_led) {
+            const unsigned int slot = ++endpoint_index;
+            const std::string state_key = rgb_telemetry_key("status", slot);
+            const std::string level_key = rgb_telemetry_key("level", slot);
+            const std::string color_key = rgb_telemetry_key("color", slot);
+
+            auto sit = data_map.find("state");
+            if (sit != data_map.end()) {
+                cJSON_AddStringToObject(root, state_key.c_str(), sit->second != 0.0f ? "on" : "off");
+                has_data = true;
+                if (was_polled) polled_has_data = true;
+            }
+
+            auto lit = data_map.find("level");
+            if (lit != data_map.end()) {
+                cJSON_AddNumberToObject(root, level_key.c_str(),
+                    s_manager->roundForTelemetry(cfg.id, "level", lit->second));
+                has_data = true;
+                if (was_polled) polled_has_data = true;
+            }
+
+            auto r = data_map.find("red"), g = data_map.find("green"), b = data_map.find("blue");
+            if (r != data_map.end() && g != data_map.end() && b != data_map.end()) {
+                cJSON *color = cJSON_CreateArray();
+                if (color) {
+                    cJSON_AddItemToArray(color, cJSON_CreateNumber(r->second));
+                    cJSON_AddItemToArray(color, cJSON_CreateNumber(g->second));
+                    cJSON_AddItemToArray(color, cJSON_CreateNumber(b->second));
+                    cJSON_AddItemToObject(root, color_key.c_str(), color);
+                    has_data = true;
+                    if (was_polled) polled_has_data = true;
+                }
+            }
             continue;
         }
 
@@ -661,6 +772,8 @@ void homed_discovery_publish_telemetry(
                     attrs.push_back(a);
             }
         }
+        if (is_rgb_led(cfg))
+            attrs = {};  /* RGB LED обрабатывается отдельно до этого места */
         if (cfg.driver == "opentherm" && cfg.type == "OPENTHERM") {
             static const char *OT_FORCED_ATTRS[] = {
                 "online", "ot-ch-active", "ot-dhw-active", "ot-flame",
@@ -750,6 +863,51 @@ static bool sensor_homed_enabled(const std::string &sensor_id) {
     return false;
 }
 
+/* Вспомогательная функция: публикует объект RGB LED с правильными ключами
+   status[_N]/level[_N]/color[_N] в /fd/custom/<device>. */
+static void publish_rgb_telemetry(const SensorConfig &cfg,
+                                   const SensorDataMap &data_map,
+                                   const SensorTextDataMap *text_data_map) {
+    if (!mqtt_connected()) return;
+    const auto configs = s_manager ? s_manager->configs() : std::vector<SensorConfig>{};
+    const unsigned int slot = controllable_slot(configs, cfg.id);
+    const std::string state_key = rgb_telemetry_key("status", slot);
+    const std::string level_key = rgb_telemetry_key("level", slot);
+    const std::string color_key = rgb_telemetry_key("color", slot);
+
+    cJSON *root = cJSON_CreateObject();
+    if (!root) return;
+
+    auto sit = data_map.find("state");
+    if (sit != data_map.end()) {
+        cJSON_AddStringToObject(root, state_key.c_str(), sit->second != 0.0f ? "on" : "off");
+    }
+
+    auto lit = data_map.find("level");
+    if (lit != data_map.end()) {
+        cJSON_AddNumberToObject(root, level_key.c_str(),
+            s_manager ? s_manager->roundForTelemetry(cfg.id, "level", lit->second) : lit->second);
+    }
+
+    auto r = data_map.find("red"), g = data_map.find("green"), b = data_map.find("blue");
+    if (r != data_map.end() && g != data_map.end() && b != data_map.end()) {
+        cJSON *color = cJSON_CreateArray();
+        if (color) {
+            cJSON_AddItemToArray(color, cJSON_CreateNumber(r->second));
+            cJSON_AddItemToArray(color, cJSON_CreateNumber(g->second));
+            cJSON_AddItemToArray(color, cJSON_CreateNumber(b->second));
+            cJSON_AddItemToObject(root, color_key.c_str(), color);
+        }
+    }
+
+    char *str = cJSON_PrintUnformatted(root);
+    cJSON_Delete(root);
+    if (str) {
+        mqtt_manager_publish(s_fd_topic, str);
+        cJSON_free(str);
+    }
+}
+
 /* Публикация одного значения в топик /fd/.
    Используется, когда значение изменилось из web-UI или Lua, чтобы HOMEd
    получил обновление немедленно, не дожидаясь следующего цикла опроса. */
@@ -758,6 +916,22 @@ void homed_discovery_publish_single_value(
     ensure_topics();
     if (!mqtt_connected()) return;
     if (!sensor_homed_enabled(sensor_id)) return;
+
+    SensorConfig cfg;
+    if (s_manager) {
+        for (const auto &c : s_manager->configs()) {
+            if (c.id == sensor_id) { cfg = c; break; }
+        }
+    }
+    if (is_rgb_led(cfg)) {
+        SensorDataMap data;
+        auto readings = s_manager ? s_manager->latestReadings() : std::map<std::string, SensorDataMap>{};
+        auto it = readings.find(sensor_id);
+        if (it != readings.end()) data = it->second;
+        data[attr] = (float)value;
+        publish_rgb_telemetry(cfg, data, nullptr);
+        return;
+    }
 
     std::string key = attr.empty() ? sensor_id : sensor_id + "-" + attr;
     cJSON *root = cJSON_CreateObject();
@@ -779,6 +953,22 @@ void homed_discovery_publish_single_value(
     ensure_topics();
     if (!mqtt_connected()) return;
     if (!sensor_homed_enabled(sensor_id)) return;
+
+    SensorConfig cfg;
+    if (s_manager) {
+        for (const auto &c : s_manager->configs()) {
+            if (c.id == sensor_id) { cfg = c; break; }
+        }
+    }
+    if (is_rgb_led(cfg) && attr == "state") {
+        SensorDataMap data;
+        auto readings = s_manager ? s_manager->latestReadings() : std::map<std::string, SensorDataMap>{};
+        auto it = readings.find(sensor_id);
+        if (it != readings.end()) data = it->second;
+        data["state"] = (float)string_to_bool(value);
+        publish_rgb_telemetry(cfg, data, nullptr);
+        return;
+    }
 
     std::string key = attr.empty() ? sensor_id : sensor_id + "-" + attr;
     cJSON *root = cJSON_CreateObject();
@@ -828,22 +1018,70 @@ void homed_discovery_handle_mqtt(const std::string &topic, const std::string &pa
         std::string key = item->string;
         std::string attr;
         const SensorConfig *cfg = find_discovered_sensor(configs, key, attr);
-        if (!cfg && key.rfind("status_", 0) == 0) {
-            unsigned int target = static_cast<unsigned int>(std::atoi(key.substr(7).c_str()));
-            unsigned int idx = 0;
+
+        /* Все управляемые endpoint'ы (switch/PIN + RGB LED) имеют единый 1-based slot
+           в порядке конфигурации. От него зависят MQTT-ключи:
+           switch_N  -> status_N;  light[_N] -> status[_N]/level[_N]/color[_N]. */
+        unsigned int target_slot = 0;
+        bool rgb_command = false;
+
+        if (!cfg && (key == "light" || key.rfind("light_", 0) == 0)) {
+            target_slot = (key == "light") ? 1 :
+                static_cast<unsigned int>(std::atoi(key.substr(6).c_str()));
+            attr = "state";
+            rgb_command = true;
             for (const auto &c : configs) {
                 if (!c.homed_discovery) continue;
-                if (is_toggle_like(c)) {
-                    ++idx;
-                    if (idx == target) { cfg = &c; attr = "state"; break; }
+                if (is_switch_like(c) || is_rgb_led(c)) {
+                    if (--target_slot == 0) {
+                        if (is_rgb_led(c)) cfg = &c;
+                        break;
+                    }
                 }
             }
         }
+
+        if (!cfg && (key == "status" || key.rfind("status_", 0) == 0)) {
+            target_slot = (key == "status") ? 1 :
+                static_cast<unsigned int>(std::atoi(key.substr(7).c_str()));
+            for (const auto &c : configs) {
+                if (!c.homed_discovery) continue;
+                if (is_switch_like(c) || is_rgb_led(c)) {
+                    if (--target_slot == 0) {
+                        cfg = &c;
+                        attr = "state";
+                        rgb_command = is_rgb_led(c);
+                        break;
+                    }
+                }
+            }
+        }
+
+        if (!cfg && (key == "level" || key.rfind("level_", 0) == 0 ||
+                     key == "color" || key.rfind("color_", 0) == 0)) {
+            size_t base_len = (key.rfind("level_", 0) == 0 || key.rfind("color_", 0) == 0) ? 6 : 5;
+            bool is_level = key.rfind("level", 0) == 0;
+            target_slot = (key == "level" || key == "color") ? 1 :
+                static_cast<unsigned int>(std::atoi(key.substr(base_len).c_str()));
+            attr = is_level ? "level" : "color";
+            rgb_command = true;
+            for (const auto &c : configs) {
+                if (!c.homed_discovery) continue;
+                if (is_switch_like(c) || is_rgb_led(c)) {
+                    if (--target_slot == 0) {
+                        if (is_rgb_led(c)) cfg = &c;
+                        break;
+                    }
+                }
+            }
+        }
+
         if (!cfg) continue;
 
         const bool controllable =
             (cfg->driver == "builtin" && cfg->type == "PIN") ||
-            (cfg->driver == "virtual" && cfg->type == "SWITCH");
+            (cfg->driver == "virtual" && cfg->type == "SWITCH") ||
+            rgb_command;
         const bool virtual_input = cfg->driver == "virtual" && cfg->type == "INPUT";
         const bool thermostat = cfg->driver == "virtual" &&
                               (cfg->type == "THERMOSTAT_H" || cfg->type == "THERMOSTAT_W" ||
@@ -876,8 +1114,10 @@ void homed_discovery_handle_mqtt(const std::string &topic, const std::string &pa
                 }
             }
         }
+        const bool rgb_color_array = cfg->driver == "rgb" && cfg->type == "RGB_LED" &&
+                                     attr == "color" && cJSON_IsArray(value_item);
         if (!ot && !ot_status && (!value_item || cJSON_IsNull(value_item) ||
-                    cJSON_IsObject(value_item) || cJSON_IsArray(value_item)))
+                    cJSON_IsObject(value_item) || (cJSON_IsArray(value_item) && !rgb_color_array)))
             continue;
 
         if (ot) {
@@ -1106,6 +1346,48 @@ void homed_discovery_handle_mqtt(const std::string &topic, const std::string &pa
                 const_cast<SensorManager*>(s_manager)->setThermostatRuntime(cfg->id, running_set, running, target_set, target, hysteresis_set, hysteresis);
             }
             /* Runtime setters вызывают notifyChanged(), который публикует телеметрию в /fd/. */
+            continue;
+        }
+
+        if (rgb_command) {
+            bool ok = false;
+            if (attr == "state") {
+                bool power = false;
+                if (cJSON_IsBool(value_item)) power = cJSON_IsTrue(value_item);
+                else if (cJSON_IsNumber(value_item)) power = value_item->valuedouble != 0;
+                else if (cJSON_IsString(value_item)) {
+                    const char *str = value_item->valuestring ? value_item->valuestring : "";
+                    power = (strcmp(str, "on") == 0 || strcmp(str, "true") == 0 || strcmp(str, "1") == 0);
+                }
+                ok = const_cast<SensorManager *>(s_manager)->setRgbControl(
+                    cfg->id, true, power, false, 0, false, 0, 0, 0);
+            } else if (attr == "level" && cJSON_IsNumber(value_item) && std::isfinite(value_item->valuedouble)) {
+                ok = const_cast<SensorManager *>(s_manager)->setRgbControl(
+                    cfg->id, false, false, true, (float)value_item->valuedouble,
+                    false, 0, 0, 0);
+            } else if (attr == "color") {
+                unsigned r = 0, g = 0, b = 0;
+                if (cJSON_IsArray(value_item) && cJSON_GetArraySize(value_item) == 3) {
+                    cJSON *rv = cJSON_GetArrayItem(value_item, 0);
+                    cJSON *gv = cJSON_GetArrayItem(value_item, 1);
+                    cJSON *bv = cJSON_GetArrayItem(value_item, 2);
+                    if (cJSON_IsNumber(rv) && cJSON_IsNumber(gv) && cJSON_IsNumber(bv) &&
+                        rv->valuedouble >= 0 && rv->valuedouble <= 255 &&
+                        gv->valuedouble >= 0 && gv->valuedouble <= 255 &&
+                        bv->valuedouble >= 0 && bv->valuedouble <= 255) {
+                        r = (unsigned)rv->valueint; g = (unsigned)gv->valueint; b = (unsigned)bv->valueint;
+                        ok = true;
+                    }
+                } else if (cJSON_IsString(value_item)) {
+                    const char *hex = value_item->valuestring;
+                    ok = strlen(hex) == 7 && hex[0] == '#' && sscanf(hex + 1, "%2x%2x%2x", &r, &g, &b) == 3;
+                }
+                if (ok) ok = const_cast<SensorManager *>(s_manager)->setRgbControl(
+                    cfg->id, false, false, false, 0, true,
+                    (uint8_t)r, (uint8_t)g, (uint8_t)b);
+            }
+            if (!ok) ESP_LOGW(TAG, "failed to update RGB LED %s/%s", cfg->id.c_str(), attr.c_str());
+           // else ESP_LOGI(TAG, "RGB LED %s/%s updated from MQTT", cfg->id.c_str(), attr.c_str());
             continue;
         }
 

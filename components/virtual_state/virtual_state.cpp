@@ -82,10 +82,11 @@ esp_err_t virtual_state_init(void) {
 }
 
 void virtual_state_sync(const std::vector<SensorConfig> &sensors) {
-    /* сохраняемыми остаются только виртуальные элементы с persist=true */
+    /* сохраняемыми остаются виртуальные элементы и RGB LED с persist=true */
     std::set<std::string> keep;
     for (auto &c : sensors)
-        if (c.driver == "virtual" && c.persist && !c.id.empty() && c.id.size() <= 48)
+        if (((c.driver == "virtual") || (c.driver == "rgb" && c.type == "RGB_LED")) &&
+            c.persist && !c.id.empty() && c.id.size() <= 48)
             keep.insert(c.id);
     std::lock_guard<std::mutex> l(s_mtx);
     /* значения без persist выгружаются из RAM: состояние «не сохраняется»,

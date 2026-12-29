@@ -39,6 +39,7 @@
 #include <cerrno>
 #include <cmath>
 #include <cstdlib>
+#include <cstdio>
 #include <cstring>
 #include <ctime>
 #include <algorithm>
@@ -216,6 +217,7 @@ static esp_err_t rgb_effect_post_handler(httpd_req_t *req);
 static esp_err_t time_get_handler(httpd_req_t *req);
 static esp_err_t time_post_handler(httpd_req_t *req);
 static esp_err_t control_post_handler(httpd_req_t *req);
+static esp_err_t rgb_control_post_handler(httpd_req_t *req);
 static esp_err_t opentherm_post_handler(httpd_req_t *req);
 static esp_err_t virtual_list_handler(httpd_req_t *req);
 static esp_err_t virtual_post_handler(httpd_req_t *req);
@@ -2286,6 +2288,7 @@ static esp_err_t server_start_once(void) {
         {.uri = "/api/virtual",           .method = HTTP_GET,    .handler = virtual_list_handler,    .user_ctx = nullptr},
         {.uri = "/api/virtual",           .method = HTTP_POST,   .handler = virtual_post_handler,    .user_ctx = nullptr},
         {.uri = "/api/control",           .method = HTTP_POST,   .handler = control_post_handler,    .user_ctx = nullptr},
+        {.uri = "/api/rgb",               .method = HTTP_POST,   .handler = rgb_control_post_handler,.user_ctx = nullptr},
         {.uri = "/api/opentherm",         .method = HTTP_POST,   .handler = opentherm_post_handler,  .user_ctx = nullptr},
         {.uri = "/api/thermostat",        .method = HTTP_POST,   .handler = thermostat_post_handler, .user_ctx = nullptr},
         {.uri = "/api/pid",               .method = HTTP_POST,   .handler = pid_post_handler,        .user_ctx = nullptr},
@@ -2345,6 +2348,7 @@ static esp_err_t supported_handler(httpd_req_t *req) {
         {"builtin", "ADC"},      /* аналоговый вход встроенного АЦП */
         {"builtin", "PIN"},      /* GPIO_out (relay): управление выходом GPIO (с инверсией) */
         {"builtin", "GPIO_IN"},  /* GPIO_in (button): чтение состояния входа GPIO */
+        {"rgb", "RGB_LED"},      /* RGB LED: PWM RGB or WS2812 */
         {"onewire", "DS18B20"},  /* температура на шине 1-Wire */
         {"lua", "SCRIPT"},   /* виртуальный датчик: результат вычисляет скрипт Lua */
         {"virtual", "INPUT"},       /* виртуальное поле ввода: переменная для Lua (число/текст/время) */
@@ -2366,6 +2370,51 @@ static esp_err_t supported_handler(httpd_req_t *req) {
     cJSON_free(str);
     cJSON_Delete(arr);
     return r;
+}
+
+/* POST /api/rgb {id,power?,brightness?,color:"#rrggbb"} */
+static esp_err_t rgb_control_post_handler(httpd_req_t *req) {
+    if (!s_manager) return httpd_resp_send_500(req);
+    std::string body = read_body(req, 256);
+    cJSON *root = cJSON_Parse(body.c_str());
+    cJSON *idNode = root ? cJSON_GetObjectItem(root, "id") : nullptr;
+    cJSON *powerNode = root ? cJSON_GetObjectItem(root, "power") : nullptr;
+    cJSON *brightnessNode = root ? cJSON_GetObjectItem(root, "brightness") : nullptr;
+    cJSON *colorNode = root ? cJSON_GetObjectItem(root, "color") : nullptr;
+    if (!root || !cJSON_IsString(idNode)) {
+        if (root) cJSON_Delete(root);
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "need id");
+        return ESP_FAIL;
+    }
+    bool powerSet = cJSON_IsBool(powerNode) || cJSON_IsNumber(powerNode);
+    bool power = cJSON_IsTrue(powerNode) || (cJSON_IsNumber(powerNode) && powerNode->valueint != 0);
+    bool brightnessSet = cJSON_IsNumber(brightnessNode);
+    float brightness = brightnessSet ? (float)brightnessNode->valuedouble : 0.0f;
+    bool colorSet = cJSON_IsString(colorNode);
+    uint8_t red = 0, green = 0, blue = 0;
+    if (colorSet) {
+        const char *hex = colorNode->valuestring;
+        unsigned r, g, b;
+        if (strlen(hex) != 7 || hex[0] != '#' || sscanf(hex + 1, "%2x%2x%2x", &r, &g, &b) != 3) {
+            cJSON_Delete(root);
+            httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "color must be #rrggbb");
+            return ESP_FAIL;
+        }
+        red = (uint8_t)r; green = (uint8_t)g; blue = (uint8_t)b;
+    }
+    std::string id = idNode->valuestring;
+    cJSON_Delete(root);
+    if (!powerSet && !brightnessSet && !colorSet) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "no RGB values");
+        return ESP_FAIL;
+    }
+    if (!s_manager->setRgbControl(id, powerSet, power, brightnessSet, brightness,
+                                  colorSet, red, green, blue)) {
+        httpd_resp_send_err(req, HTTPD_404_NOT_FOUND, "RGB LED unavailable or invalid value");
+        return ESP_FAIL;
+    }
+    httpd_resp_set_type(req, "application/json");
+    return httpd_resp_sendstr(req, "{\"status\":\"ok\"}");
 }
 
 /* POST /api/i2c/scan {"bus":"I2C_0","sda_gpio":21,"scl_gpio":22} — скан шины:
@@ -2444,6 +2493,9 @@ static bool sensor_values_equal(const SensorConfig &p, const SensorConfig &c)
         p.opentherm_status_visible != c.opentherm_status_visible ||
         p.opentherm_parameters != c.opentherm_parameters) return false;
     if (p.i2c_addr != c.i2c_addr) return false;
+    if (p.rgb_mode != c.rgb_mode || p.rgb_r_gpio != c.rgb_r_gpio ||
+        p.rgb_g_gpio != c.rgb_g_gpio || p.rgb_b_gpio != c.rgb_b_gpio ||
+        p.rgb_count != c.rgb_count || !float_eq(p.rgb_brightness, c.rgb_brightness)) return false;
     if (p.poll_interval_ms != c.poll_interval_ms) return false;
     if (p.ntc_mode != c.ntc_mode || p.ntc_beta != c.ntc_beta ||
         p.ntc_r25_ohm != c.ntc_r25_ohm || p.ntc_fixed_ohm != c.ntc_fixed_ohm ||
@@ -2483,6 +2535,8 @@ static bool sensor_struct_equal(const SensorConfig &a, const SensorConfig &b)
     if (a.id != b.id || a.driver != b.driver || a.type != b.type) return false;
     if (a.bus != b.bus || a.sda_gpio != b.sda_gpio || a.scl_gpio != b.scl_gpio) return false;
     if (a.gpio != b.gpio || a.ds_index != b.ds_index || a.ds_addr != b.ds_addr) return false;
+    if (a.rgb_mode != b.rgb_mode || a.rgb_r_gpio != b.rgb_r_gpio ||
+        a.rgb_g_gpio != b.rgb_g_gpio || a.rgb_b_gpio != b.rgb_b_gpio || a.rgb_count != b.rgb_count) return false;
     return true;
 }
 

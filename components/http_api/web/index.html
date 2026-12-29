@@ -233,6 +233,21 @@ html[data-theme=dark] .tile{background:var(--background-shade)}
 .kv .ord,.kv .prec{border:0;background:none;padding:0 0 0 7px;color:var(--color-shade);cursor:pointer;font-size:.78rem;font-weight:400}
 .kv .ord{font-size:.94rem}
 .kv .ord:hover,.kv .prec:hover{color:var(--color-warning)}
+.rgb-card{display:grid;gap:8px;margin-top:8px}
+.rgb-level,.rgb-color{display:grid;grid-template-columns:74px minmax(0,1fr);align-items:center;gap:10px;font-size:.88rem;color:var(--color-shade)}
+.rgb-level span{display:flex;justify-content:space-between;gap:6px}
+.rgb-level b{color:var(--color-highlight);font-variant-numeric:tabular-nums}
+.rgb-level input[type=range]{width:100%;margin:0;padding:0;border:0;background:transparent;accent-color:var(--color-warning);cursor:pointer}
+.rgb-level input[type=range]::-webkit-slider-runnable-track{height:6px;border-radius:999px;background:linear-gradient(to right,var(--color-warning) var(--rgb-progress,0%),var(--border-main) var(--rgb-progress,0%))}
+.rgb-level input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;width:14px;height:14px;margin-top:-4px;border:0;border-radius:50%;background:var(--color-warning)}
+.rgb-level input[type=range]::-moz-range-track{height:6px;border-radius:999px;background:var(--border-main)}
+.rgb-level input[type=range]::-moz-range-progress{height:6px;border-radius:999px;background:var(--color-warning)}
+.rgb-level input[type=range]::-moz-range-thumb{width:14px;height:14px;border:0;border-radius:50%;background:var(--color-warning)}
+.rgb-color-wrap{display:inline-block;max-width:100%;min-width:38px;min-height:30px}
+.rgb-color .rgb-wheel{width:150px;max-width:100%;cursor:pointer;touch-action:none;-webkit-user-select:none;user-select:none}
+.rgb-color .rgb-wheel svg{display:block;width:100%;height:auto}
+.rgb-color input[type=color]{width:38px;height:30px;padding:2px;border:1px solid var(--border-main);border-radius:5px;background:var(--background-main);cursor:pointer}
+.rgb-card .sw{justify-content:space-between;min-height:32px}
 .vinrow{max-width:100%;display:flex;align-items:center;gap:8px}
 .vinrow span.lbl{flex:none;min-width:90px;color:var(--color-shade);font-size:.95rem}
 .ot-target-row label{flex:1 1 0;min-width:0;overflow-wrap:anywhere;color:var(--color-shade)}
@@ -627,6 +642,12 @@ body.net-off #tiles{opacity:.55}
       <label class="i2c-device">Устройство<select id="typ"></select><small id="deviceMeasurements" aria-hidden="true" style="display:none;text-transform:none;letter-spacing:normal"></small></label>
       <input id="drv" type="hidden">
       <label id="gpinLbl" style="display:none">Пин GPIO<input id="gpin" type="number" value="4" list="gp"></label>
+      <label id="rgbModeLbl" style="display:none">Режим RGB<select id="rgbMode"><option value="ws2812">WS2812</option><option value="pwm">PWM</option></select></label>
+      <label id="rgbCountLbl" style="display:none">Количество LED<input id="rgbCount" type="number" min="1" max="512" value="1"></label>
+      <label id="rgbBrightLbl" style="display:none">Яркость, %<input id="rgbBright" type="number" min="0" max="100" value="100"></label>
+      <label id="rgbRLbl" style="display:none">PWM R GPIO<input id="rgbR" type="number" list="gp"></label>
+      <label id="rgbGLbl" style="display:none">PWM G GPIO<input id="rgbG" type="number" list="gp"></label>
+      <label id="rgbBLbl" style="display:none">PWM B GPIO<input id="rgbB" type="number" list="gp"></label>
       <label style="display:none">Шина<input id="bus" value="I2C_0"></label>
       <label class="i2c-address" style="display:none">Адрес<input id="addr" placeholder="напр. 0x44 (пусто = авто-скан)"><button type="button" class="ib" id="i2cScan" title="Сканировать шину и подставить найденный адрес" style="width:auto;min-height:30px;height:30px;margin-top:6px;font-size:13px;padding:0 10px">🔎 скан</button></label>
       <label class="i2c-sda" style="display:none">SDA<input id="sda" type="number" value="21" list="gp"></label>
@@ -1110,7 +1131,7 @@ $('otClear').onclick=async()=>{
 };
 /* Отображаемые имена типов в web: в конфигурации внутреннее значение PIN/GPIO_IN не меняется */
 const TYPE_NAME={PIN:'GPIO_out (relay)',GPIO_IN:'GPIO_in (button)',INPUT:'ввод (переменная)',SWITCH:'переключатель (без GPIO)',THERMOSTAT_H:'термостат (гистерезис)',THERMOSTAT_W:'термостат (погодозависимый)',THERMOSTAT_PID:'термостат (PID)'};
-const DEVICE_NAME={ESP_TEMP:'Температура ESP',ADC:'Аналоговый вход (ADC)',PIN:'Цифровой выход (GPIO)',GPIO_IN:'Цифровой вход (GPIO)',INPUT:'Переменная',SWITCH:'Переключатель',THERMOSTAT_H:'Термостат с гистерезисом',THERMOSTAT_W:'Погодозависимый термостат',THERMOSTAT_PID:'PID-термостат',SCRIPT:'Датчик на Lua',OPENTHERM:'OpenTherm master'};
+const DEVICE_NAME={ESP_TEMP:'Температура ESP',ADC:'Аналоговый вход (ADC)',PIN:'Цифровой выход (GPIO)',GPIO_IN:'Цифровой вход (GPIO)',RGB_LED:'RGB LED',INPUT:'Переменная',SWITCH:'Переключатель',THERMOSTAT_H:'Термостат с гистерезисом',THERMOSTAT_W:'Погодозависимый термостат',THERMOSTAT_PID:'PID-термостат',SCRIPT:'Датчик на Lua',OPENTHERM:'OpenTherm master'};
 const DEVICE_MEASUREMENTS={
   BME280:'температура (°C), влажность (%), давление (hPa)',
   AHT20:'температура (°C), влажность (%)',
@@ -1126,7 +1147,7 @@ const DEVICE_MEASUREMENTS={
 };
 const DEVICE_CATEGORIES=[
   {id:'sensors',name:'Датчики',types:['BME280','AHT20','SHT3x','SHT4x','SCD40','SCD41','JHM1200','DS18B20','NTC','ESP_TEMP']},
-  {id:'io',name:'Входы и выходы',types:['ADC','GPIO_IN','PIN']},
+  {id:'io',name:'Входы и выходы',types:['ADC','GPIO_IN','PIN','RGB_LED']},
   {id:'virtual',name:'Виртуальные элементы',types:['INPUT','SWITCH']},
   {id:'thermostats',name:'Термостаты',types:['THERMOSTAT_H','THERMOSTAT_PID','THERMOSTAT_W','OPENTHERM']},
   {id:'scripts',name:'Скрипты',types:['SCRIPT']},
@@ -1138,6 +1159,7 @@ function deviceCategory(type){
 function typeCh(){
   const option=$('typ').selectedOptions[0];
   $('drv').value=option?option.dataset.backend:'';
+  if(editI<0&&$('drv').value==='rgb'&&$('typ').value==='RGB_LED')$('homed').checked=true;
   const measurements=DEVICE_MEASUREMENTS[$('typ').value]||'';
   $('deviceMeasurements').textContent=measurements;
   $('deviceMeasurements').style.display=measurements?'':'none';
@@ -1168,7 +1190,7 @@ function updVis(){
   const isLua=$('drv').value==='lua',isVirt=$('drv').value==='virtual',onchip=$('drv').value==='builtin',isJhm=$('drv').value==='jhm1200',isOt=$('drv').value==='opentherm',t=$('typ').value;
   const useGpio=!!GPIO_TYPES[t],isNtc=t==='NTC',isDs=t==='DS18B20',isPin=t==='PIN',isIn=t==='GPIO_IN',isJhmT=t==='JHM1200';
   /* JHM1200: software I2C на любых GPIO — шина скрыта, SDA/SCL/адрес нужны. Для остальных I2C-датчиков показываем всё, кроме встроенных/Lua/вирт/GPIO. */
-  const i2cOk=isJhm||(!onchip&&!isLua&&!isVirt&&!isOt&&!useGpio);
+  const i2cOk=isJhm||(!onchip&&!isLua&&!isVirt&&!isOt&&!useGpio&&$('drv').value!=='rgb');
   $('otConfig').style.display=isOt?'':'none';
   $('bus').disabled=!isJhm;$('bus').parentElement.style.display=isJhm?'':'none';
   ['addr','sda','scl'].forEach(x=>{$(x).disabled=!i2cOk;$(x).parentElement.style.display=i2cOk?'':'none'});
@@ -1178,10 +1200,16 @@ function updVis(){
   $('invLbl').style.display=(isPin||isIn)?'':'none';
   ['inModelbl','inLevellbl','inDeblbl'].forEach(id=>$(id).style.display=isIn?'grid':'none');
   $('scrLbl').style.display=isLua?'grid':'none';
+  const isRgb=$('drv').value==='rgb'&&t==='RGB_LED';
+  $('rgbModeLbl').style.display=isRgb?'grid':'none';
+  $('rgbCountLbl').style.display=isRgb&&$('rgbMode').value==='ws2812'?'grid':'none';
+  $('rgbBrightLbl').style.display=isRgb?'grid':'none';
+  $('gpinLbl').style.display=(useGpio||(isRgb&&$('rgbMode').value==='ws2812'))?'grid':'none';
+  ['rgbRLbl','rgbGLbl','rgbBLbl'].forEach(id=>$(id).style.display=isRgb&&$('rgbMode').value==='pwm'?'grid':'none');
   /* параметры JHM1200 */
   ['jhmZeroLbl','jhmMaxLbl','jhmRawLbl','jhmSpeedLbl'].forEach(id=>$(id).style.display=(isJhm&&isJhmT)?'grid':'none');
   /* «Сохранять состояние» — только у виртуальных элементов (INPUT/SWITCH) */
-  $('prstLbl').style.display=isVirt?'':'none';
+  $('prstLbl').style.display=(isVirt||isRgb)?'':'none';
   /* «Discovery HOMEd» — для всех типов датчиков */
   $('homedLbl').style.display='';
   /* диапазон value для виртуального INPUT, пробрасываемого в HOMEd */
@@ -1304,6 +1332,7 @@ function addrFmt(v){
   return '0x'+(Number.isFinite(n)?n:0).toString(16).toUpperCase().padStart(2,'0');
 }
 $('category').onchange=()=>categoryCh();
+$('rgbMode').onchange=()=>updVis();
 $('typ').onchange=typeCh;
 async function bootSensors(){
   sup=await api('/api/sensors/supported')||[];
@@ -1318,6 +1347,7 @@ let editI=-1;
 /* деталь-описание в зависимости от типа: Lua-скрипт / виртуальный / пин GPIO / чип / I2C */
 function det(s){
   return s.driver==='opentherm'?`OpenTherm · RX ${H(s.opentherm_rx_gpio)} · TX ${H(s.opentherm_tx_gpio)} · параметров ${(s.opentherm_parameters||[]).length}`
+    :s.driver==='rgb'?`RGB LED · ${H(s.mode||'ws2812')} · ${s.mode==='pwm'?`GPIO ${H(s.r_gpio)}/${H(s.g_gpio)}/${H(s.b_gpio)}`:`GPIO ${H(s.gpio)} · ${H(s.count||1)} LED`} · яркость ${H(s.brightness==null?100:s.brightness)}%${s.persist?' · состояние сохраняется':''}`
     :s.driver==='lua'?`скрипт: ${H(s.script||(s.id+'.lua'))}`
     :s.driver==='virtual'?(s.type==='INPUT'
       ?`программная переменная без GPIO${s.persist?' · сохраняется после перезагрузки':' · без сохранения (сброс)'} · чтение в Lua: virtual_get('${H(s.id)}')`
@@ -1352,6 +1382,79 @@ function sensorHint(s,i){
   }
   return `<span class="hint-wrap"><button type="button" class="hint-btn" aria-label="Информация о сенсоре" aria-describedby="hint-${i}">?</button><div id="hint-${i}" class="sensor-hint" role="tooltip">${main}${lua?'<br><br>'+lua:''}</div></span>`;
 }
+/* RGB LED: iro.js color wheel (online) или fallback input[type=color] (offline) */
+const rgbPickers=new Map();
+const rgbDraft=new Map();                 /* выбранный в wheel цвет, пока не подтвердилась телеметрия */
+function preserveRgbPickers(){
+  /* Сохраняем все iro.js picker перед перерисовкой, чтобы они не уничтожались
+     вместе со старым DOM и handle не "прыгал" после восстановления. */
+  rgbPickers.forEach((picker,id)=>{
+    if(picker.base&&picker.base.parentNode){
+      picker.base._preserved=true;
+      picker.base.parentNode.removeChild(picker.base);
+    }
+  });
+}
+function initRgbPickers(){
+  if(!window.iro){
+    document.querySelectorAll('.rgb-color-wrap:not([data-fallback])').forEach(wrap=>{
+      const id=wrap.dataset.rgb;
+      const color=wrap.dataset.color||'#ffffff';
+      wrap.dataset.fallback='1';
+      wrap.innerHTML='<input type="color" value="'+H(color)+'" class="rgb-color-input" data-rgb="'+H(id)+'" aria-label="Цвет RGB LED">';
+    });
+    return;
+  }
+  const hexToRgb=h=>{const m=h.replace('#','').match(/^([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i);return m?{r:parseInt(m[1],16),g:parseInt(m[2],16),b:parseInt(m[3],16)}:{r:255,g:255,b:255};};
+  const sameColor=(a,b)=>{const ca=typeof a==='string'?hexToRgb(a):a,cb=typeof b==='string'?hexToRgb(b):b;return ca.r===cb.r&&ca.g===cb.g&&ca.b===cb.b;};
+  document.querySelectorAll('.rgb-color-wrap').forEach(wrap=>{
+    const id=wrap.dataset.rgb;
+    const color=wrap.dataset.color||'#ffffff';
+    wrap.dataset.iro='1';
+    wrap.innerHTML='';
+    let picker=rgbPickers.get(id);
+    if(picker&&picker.base&&picker.base._preserved){
+      wrap.appendChild(picker.base);
+      delete picker.base._preserved;
+    }else{
+      const box=document.createElement('span');
+      box.className='rgb-wheel';
+      wrap.appendChild(box);
+      picker=new iro.ColorPicker(box,{layout:[{component:iro.ui.Wheel}],width:150});
+      const rgbToHex=c=>'#'+[c.red,c.green,c.blue].map(v=>Math.max(0,Math.min(255,Math.round(v))).toString(16).padStart(2,'0')).join('');
+      picker._dragging=false;
+      picker.on('input:start',()=>{picker._dragging=true;rgbDraft.set(id,'#'+picker.color.hex);});
+      picker.on('input:move',(c)=>{picker._dragging=true;rgbDraft.set(id,rgbToHex(c));});
+      picker.on('input:end',()=>{picker._dragging=false;sendColor(id,picker);});
+      picker.on('input:cancel',()=>{picker._dragging=false;});
+      rgbPickers.set(id,picker);
+    }
+    /* Обновляем цвет после того, как picker точно в DOM и отрисован.
+       requestAnimationFrame устраняет рассинхрон handle'а после вставки. */
+    if(!picker._dragging){
+      const draft=rgbDraft.get(id);
+      const target=(draft&&draft.toLowerCase()!==color.toLowerCase())?draft:color;
+      const trgb=hexToRgb(target);
+      requestAnimationFrame(()=>{
+        try{picker.resize(150);}catch(_){}
+        if(!sameColor(picker.color.rgb,trgb)) picker.color.rgb=trgb;
+      });
+    }
+  });
+  /* Удаляем picker, сенсоры которых исчезли из конфигурации. */
+  rgbPickers.forEach((picker,id)=>{
+    const safeId=String(id).replace(/"/g,'\\"');
+    if(!document.querySelector('.rgb-color-wrap[data-rgb="'+safeId+'"]')) rgbPickers.delete(id);
+  });
+}
+function sendColor(id,picker){
+  const rgbToHex=c=>'#'+[c.red,c.green,c.blue].map(v=>Math.max(0,Math.min(255,Math.round(v))).toString(16).padStart(2,'0')).join('');
+  const hex=rgbToHex(picker.color);
+  rgbDraft.set(id,hex);
+  POST('/api/rgb',{id:id,color:hex}).then(r=>{
+    r?loadTele():toast('⚠ Не удалось изменить RGB LED');
+  }).catch(e=>console.error('[RGB]',id,'POST error',e));
+}
 function render(){
   syncOpenThermDevices();
   const T=$('tiles');
@@ -1363,7 +1466,16 @@ function render(){
   /* техническая информация о сенсоре (driver/type/det/interval) теперь в подсказке «?» */
   template.innerHTML=cfg.sensors.length?cfg.sensors.map((s,i)=>{
     let body;
-    if(s.driver==='virtual'&&s.type==='INPUT'){
+    if(s.driver==='rgb'&&s.type==='RGB_LED'){
+      const td=tele[s.id]||{},power=!!td.state,level=Number.isFinite(+td.level)?+td.level:(s.brightness||100);
+      const red=Math.max(0,Math.min(255,+td.red||255)),green=Math.max(0,Math.min(255,+td.green||255)),blue=Math.max(0,Math.min(255,+td.blue||255));
+      const teleColor='#'+[red,green,blue].map(v=>Math.round(v).toString(16).padStart(2,'0')).join('');
+      const draft=rgbDraft.get(s.id);
+      const color=draft&&draft.toLowerCase()!==teleColor.toLowerCase()?draft:teleColor;
+      body='<div class="rgb-card"><label class="sw"><span>Питание</span><input type="checkbox" role="switch" class="rgb-power" data-rgb="'+H(s.id)+'"'+(power?' checked':'')+'><i class="tk"></i></label>'
+        +'<label class="rgb-level"><span>Яркость <b>'+Math.round(level)+'%</b></span><input type="range" min="0" max="100" value="'+Math.round(level)+'" class="rgb-bright" data-rgb="'+H(s.id)+'" aria-label="Яркость RGB LED" style="--rgb-progress:'+Math.round(level)+'%"></label>'
+        +'<label class="rgb-color"><span>Цвет</span><span class="rgb-color-wrap" data-rgb="'+H(s.id)+'" data-color="'+color+'" aria-label="Цвет RGB LED"></span></label></div>';
+    }else if(s.driver==='virtual'&&s.type==='INPUT'){
       /* поле ввода — главный элемент карточки */
       const vv=(vit[s.id]&&vit[s.id].text)||'';
       const hasNumericValue=typeof (tele[s.id]||{}).value==='number';
@@ -1505,6 +1617,7 @@ function render(){
     const next=[...T.querySelectorAll('.ot-flag-control')].find(el=>el.dataset.s===flagFocus.sensor&&el.dataset.a===flagFocus.attr);
     if(next&&!next.disabled)next.focus({preventScroll:true});
   }
+  initRgbPickers();
 }
 $('tiles').addEventListener('change',async e=>{
   const control=e.target.closest('.ot-flag-control');
@@ -1577,7 +1690,7 @@ async function formSensor(){
   if(!$('drv').value||!$('typ').value){toast('⚠ Выберите устройство');return null}
   /* I2C-датчик с пустым Адресом: запускаем скан шины (шина/SDA/SCL — из полей формы) */
   const drvV=$('drv').value,typV=$('typ').value;
-  const isI2c=drvV!=='builtin'&&drvV!=='lua'&&drvV!=='virtual'&&drvV!=='opentherm'&&!GPIO_TYPES[typV];
+  const isI2c=drvV!=='builtin'&&drvV!=='lua'&&drvV!=='virtual'&&drvV!=='opentherm'&&drvV!=='rgb'&&!GPIO_TYPES[typV];
   if(isI2c&&!$('addr').value.trim()){
     const found=await i2cScanDo();
     if(!found)return null;
@@ -1625,6 +1738,21 @@ async function formSensor(){
       o.invert=$('inv').checked;
     }
   }
+  if(drvV==='rgb'&&typV==='RGB_LED'){
+    o.mode=$('rgbMode').value;
+    o.count=Math.max(1,Math.min(512,Math.floor(+$('rgbCount').value)||1));
+    o.brightness=Math.max(0,Math.min(100,+$('rgbBright').value||0));
+    if(o.mode==='ws2812'){
+      const pin=Math.floor(+$('gpin').value);
+      if(!(pin>=0)){toast('⚠ Укажите GPIO для WS2812');return null}
+      o.gpio=pin;
+    }else{
+      const pins=['rgbR','rgbG','rgbB'].map(id=>Math.floor(+$(id).value));
+      if(pins.some(pin=>!(pin>=0))||new Set(pins).size!==3){toast('⚠ Укажите три разных GPIO для PWM: R, G и B');return null}
+      [o.r_gpio,o.g_gpio,o.b_gpio]=pins;
+      o.count=1;
+    }
+  }
   /* JHM1200 extra parameters */
   if(o.driver==='jhm1200'&&o.type==='JHM1200'){
     o.zero_offset=Math.floor(+$('jhmZero').value||0);
@@ -1636,7 +1764,7 @@ async function formSensor(){
   if($('un').value.trim()&&!Object.keys(un).length){toast('⚠ Единицы: формат «атрибут=единица», разделяйте запятыми');return null}
   if(Object.keys(un).length)o.units=un;
   /* виртуальные элементы: тумблер «Сохранять состояние» (NVS) */
-  if(o.driver==='virtual')o.persist=$('prst').checked;
+  if(o.driver==='virtual'||o.driver==='rgb')o.persist=$('prst').checked;
   /* диапазон value для виртуального INPUT, пробрасываемого в HOMEd */
   if(o.driver==='virtual'&&o.type==='INPUT'){
     const mn=parseFloat($('vmin').value),mx=parseFloat($('vmax').value),st=parseFloat($('vstep').value);
@@ -1750,6 +1878,8 @@ function startEdit(i){
   $('addr').value=addrFmt(s.i2c_addr);   /* "0x44" из строки/числа — без двойного префикса "0x0x.." */
   $('sda').value=s.sda_gpio;$('scl').value=s.scl_gpio;
   $('gpin').value=(s.gpio==null||s.gpio<0)?'':s.gpio;
+  $('rgbMode').value=s.mode||'ws2812';$('rgbCount').value=s.count||1;$('rgbBright').value=s.brightness==null?100:s.brightness;
+  $('rgbR').value=s.r_gpio==null?'':s.r_gpio;$('rgbG').value=s.g_gpio==null?'':s.g_gpio;$('rgbB').value=s.b_gpio==null?'':s.b_gpio;
   $('ntcMode').value=String(s.ntc_mode||2);
   $('ntcBeta').value=s.ntc_beta||3950;
   $('ntcR25').value=s.ntc_r25_ohm||10000;
@@ -1818,7 +1948,7 @@ function cancelForm(){if(editI>=0)exitEdit();closeForm()}
 $('ecancel').onclick=cancelForm;
 $('sx').onclick=cancelForm;
 /* новый датчик: ID/адрес пустые, «Сохранять состояние» — по умолчанию включён, Discovery HOMEd — выключен */
-$('sopen').onclick=()=>{if(editI>=0)exitEdit();const selected=sup.find(s=>s.backend===$('drv').value&&s.type===$('typ').value)||sup.find(s=>s.type===$('typ').value);setDeviceCategories(selected);setOpenThermConfig({});$('sid').value='';$('addr').value='';$('prst').checked=true;$('homed').checked=false;$('vmin').value=-100000;$('vmax').value=100000;$('vstep').value=1;$('thTgt').value=22;$('thHyst').value=1;$('thSens').value='';$('thAct').value='';$('pidSet').value=22;$('pidKp').value=10;$('pidKi').value=0.02;$('pidKd').value=8;$('pidMin').value=0;$('pidMax').value=100;$('pidDir').value='0';$('pidMode').value='0';$('pidTuner').checked=false;$('pidTunerType').value='0';$('pidSens').value='';$('pidAct').value='';updVis();openForm();$('sid').focus()};
+$('sopen').onclick=()=>{if(editI>=0)exitEdit();const selected=sup.find(s=>s.backend===$('drv').value&&s.type===$('typ').value)||sup.find(s=>s.type===$('typ').value);setDeviceCategories(selected);setOpenThermConfig({});$('sid').value='';$('addr').value='';$('rgbMode').value='ws2812';$('gpin').value='4';$('rgbCount').value=1;$('rgbBright').value=100;$('rgbR').value='';$('rgbG').value='';$('rgbB').value='';$('prst').checked=true;$('homed').checked=false;$('vmin').value=-100000;$('vmax').value=100000;$('vstep').value=1;$('thTgt').value=22;$('thHyst').value=1;$('thSens').value='';$('thAct').value='';$('pidSet').value=22;$('pidKp').value=10;$('pidKi').value=0.02;$('pidKd').value=8;$('pidMin').value=0;$('pidMax').value=100;$('pidDir').value='0';$('pidMode').value='0';$('pidTuner').checked=false;$('pidTunerType').value='0';$('pidSens').value='';$('pidAct').value='';updVis();openForm();$('sid').focus()};
 $('smodal').onclick=e=>{if(e.target===$('smodal'))cancelForm()};
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&$('smodal').classList.contains('on'))cancelForm()});
 /* удаление карточки: POST /api/config сразу (двойной клик — подтверждение, как у скриптов) */
@@ -1950,6 +2080,7 @@ async function loadTele(){
       hh.push(t[a]);if(hh.length>40)hh.shift()
     }
   }
+  preserveRgbPickers();
   render();
   draw();
   return !!nextTele;
@@ -2001,6 +2132,8 @@ $('tiles').onclick=e=>{
     POST('/api/control',{id,value:cur?0:1}).then(r=>r?loadTele():toast('⚠ Не удалось переключить'));
     return
   }
+  const rgbPower=e.target.closest('.rgb-power');
+  if(rgbPower){const id=rgbPower.dataset.rgb;POST('/api/rgb',{id,power:rgbPower.checked}).then(r=>r?loadTele():toast('⚠ Не удалось управлять RGB LED'));return}
   /* термостат: применить target/hysteresis */
   const thSet=e.target.closest('.th-set');
   if(thSet){
@@ -2098,6 +2231,16 @@ $('tiles').onclick=e=>{
   const ch=e.target.closest('.chart');
   if(ch)return openChart(ch.dataset.s,ch.dataset.a);
   const el=e.target.closest('[data-u]');if(el)setUnit(el.dataset.s,el.dataset.a)
+};
+$('tiles').onchange=e=>{
+  const input=e.target.closest('.rgb-bright,.rgb-color-input');
+  if(!input)return;
+  const payload={id:input.dataset.rgb};
+  if(input.classList.contains('rgb-bright')){
+    payload.brightness=+input.value;
+    input.style.setProperty('--rgb-progress', input.value + '%');
+  } else payload.color=input.value;
+  POST('/api/rgb',payload).then(r=>r?loadTele():toast('⚠ Не удалось изменить RGB LED'));
 };
 /* Запись значения виртуального элемента (тип INPUT) на устройстве */
 async function vsave(id,val){
@@ -3372,6 +3515,53 @@ function loadChartLibrary(){
   });
   return chartLibraryPromise;
 }
+/* ==== iro.js color picker loader (RGB LED) ====
+   Загружается с CDN; при отсутствии интернета или ошибке — остаётся fallback input[type=color]. */
+const IRO_URLS=[
+  'https://unpkg.com/@jaames/iro@5.5.2/dist/iro.min.js',
+  'https://cdn.jsdelivr.net/npm/@jaames/iro@5.5.2/dist/iro.min.js'
+];
+let iroLoadPromise=null;
+function loadIroScript(url,testReady){
+  return new Promise(resolve=>{
+    if(testReady())return resolve(true);
+    const s=document.createElement('script');
+    let done=false;
+    const t=setTimeout(()=>finish(false),7000);
+    function finish(ok){if(done)return;done=true;clearTimeout(t);if(!ok)s.remove();resolve(ok&&testReady());}
+    s.src=url;
+    s.async=true;
+    s.crossOrigin='anonymous';
+    s.referrerPolicy='no-referrer';
+    s.onload=()=>finish(true);
+    s.onerror=()=>finish(false);
+    document.head.appendChild(s);
+  });
+}
+function loadIroLibrary(){
+  if(window.iro)return Promise.resolve(true);
+  if(iroLoadPromise)return iroLoadPromise;
+  if(location.protocol!=='http:'&&location.protocol!=='https:')return Promise.resolve(false);
+  if(!navigator.onLine)return Promise.resolve(false);
+  iroLoadPromise=(async()=>{
+    for(const url of IRO_URLS){
+      const loaded=await loadIroScript(url,()=>!!window.iro);
+      if(loaded)return true;
+    }
+    return false;
+  })().then(loaded=>{
+    iroLoadPromise=null;
+    if(loaded){initRgbPickers();render();}
+    return loaded;
+  }).catch(err=>{
+    iroLoadPromise=null;
+    console.warn('iro.js failed to load',err);
+    return false;
+  });
+  return iroLoadPromise;
+}
+loadIroLibrary();
+
 function chartMessage(c,text,color,fontSize=20){
   destroyChart();
   const w=c.width=c.offsetWidth*2,h=c.height=c.offsetHeight*2,x=c.getContext('2d');
