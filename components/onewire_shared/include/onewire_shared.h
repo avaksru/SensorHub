@@ -12,6 +12,7 @@
    (обычно из деструктора адаптера). */
 struct OnewireDescriptor {
     int gpio;                        // пин шины
+    int uart_port_num;               // UART порт, занятый шиной
     onewire_bus_handle_t handle;     // открытая шина (владеет onewire_shared)
 };
 

@@ -666,7 +666,7 @@ body.net-off #tiles{opacity:.55}
       <label id="ntcFixlbl" style="display:none">Балластный резистор, Ом<input id="ntcFix" type="number" value="10000"></label>
       <label id="ntcVddlbl" class="w" style="display:none">Напряжение делителя, мВ<input id="ntcVdd" type="number" value="3300"></label>
       <label id="dsIndexlbl" style="display:none">Номер на шине (index)<input id="dsIndex" type="number" value="0"></label>
-      <label id="dsAddrlbl" style="display:none">ROM-адрес (addr)<input id="dsAddr" placeholder="28FF641E1416034C"></label>
+      <label id="dsAddrlbl" style="display:none">ROM-адрес (addr)<input id="dsAddr" placeholder="28FF641E1416034C"><button type="button" class="ib" id="dsScan" title="Сканировать шину и подставить адрес датчика с выбранным номером" style="width:auto;min-height:30px;height:30px;margin-top:6px;font-size:13px;padding:0 10px">🔎 1-Wire</button></label>
       <label id="invLbl" class="sw" style="display:none"><span>Инверсия уровней (активный LOW)</span><input type="checkbox" id="inv"><i class="tk"></i></label>
       <label id="inModelbl" style="display:none">Режим входа<select id="inMode"><option value="1">Вход + подтяжка к питанию</option><option value="0">Вход без подтяжки</option><option value="2">Вход + подтяжка к земле</option></select></label>
       <label id="inLevellbl" style="display:none">Активный уровень<select id="inLevel"><option value="1">ВКЛ при высоком уровне (1)</option><option value="0">ВКЛ при низком (0)</option></select></label>
@@ -1691,6 +1691,33 @@ async function i2cScanDo(){
   return null;
 }
 $('i2cScan').onclick=()=>i2cScanDo();
+/* Скан 1-Wire-шины по полям формы (GPIO/index): POST /api/onewire/scan.
+   Если датчик с выбранным номером найден — подставляет его ROM-адрес,
+   иначе подставляет первый найденный и показывает список. */
+async function dsScanDo(){
+  const gpio=Math.floor(+$('gpin').value);
+  if(!(gpio>=0)){toast('⚠ Укажите пин GPIO');return null}
+  const idx=Math.max(0,Math.floor(+$('dsIndex').value)||0);
+  toast('🔎 Скан 1-Wire GPIO '+gpio+' (index '+idx+') — подождите…');
+  let j;
+  try{
+    const r=await fetch('/api/onewire/scan',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({gpio,index:idx})});
+    if(!r.ok){toast('⚠ Скан 1-Wire не удался (HTTP '+r.status+')');return null}
+    j=await r.json();
+  }catch(e){toast('⚠ Скан 1-Wire не удался: '+(e.message||e));return null}
+  const a=j.found||[];
+  if(!a.length){toast('⚠ DS18B20 не найдены — проверьте питание 3В3, GND, подтяжку 4.7 кОм и пин GPIO '+j.gpio);return null}
+  const atIdx=a.find(e=>e.index===idx);
+  if(atIdx){
+    $('dsAddr').value=atIdx.addr;
+    toast('✔ Адрес DS18B20 ['+idx+'] = '+atIdx.addr+' — подставлен');
+    return atIdx.addr;
+  }
+  $('dsAddr').value=a[0].addr;
+  toast('ℹ На шине '+a.length+' DS18B20, подставлен первый: '+a[0].addr+' (индекс 0). Для индекса '+idx+' устройства нет.');
+  return null;
+}
+$('dsScan').onclick=()=>dsScanDo();
 /* Сбор датчика из формы — общий для добавления и правки */
 async function formSensor(){
   const id=$('sid').value.trim();
@@ -1941,6 +1968,10 @@ function startEdit(i){
   $('fh').textContent='Редактирование: '+s.id;
   render();      /* подсветить редактируемую карточку за всплывающей формой */
   openForm();
+  /* DS18B20 без ROM-адреса: автоматически сканируем шину и подставляем адрес */
+  if(s.driver==='onewire'&&s.type==='DS18B20'&&!s.ds_addr){
+    setTimeout(()=>dsScanDo(),0);
+  }
   $('sid').focus();
 }
 function exitEdit(){

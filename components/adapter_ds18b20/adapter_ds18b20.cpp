@@ -4,6 +4,8 @@
 
 #include <cctype>
 #include <cstdlib>
+#include <string>
+#include <vector>
 
 static const char *TAG = "adapter_ds18b20";
 
@@ -74,11 +76,21 @@ bool Ds18b20Adapter::init(const SensorConfig &cfg) {
     bool ok = false;
     onewire_device_t next = {};
     esp_err_t res = ESP_OK;
+    std::vector<uint64_t> found_addrs; /* для диагностики, если датчик не найден */
     while ((res = onewire_device_iter_get_next(iter, &next)) == ESP_OK) {
         if (by_addr) {
-            if ((uint64_t)next.address != target) continue;   /* не наш адрес */
+            if ((uint64_t)next.address != target) {
+                /* при поиске по адресу тоже запоминаем найденные DS18B20 —
+                   удобно, если пользователь ошибся в одной цифре адреса. */
+                if ((next.address & 0xFF) == 0x28) found_addrs.push_back(next.address);
+                continue;   /* не наш адрес */
+            }
             ds18b20_config_t dcfg = {};
-            if (ds18b20_new_device_from_enumeration(&next, &dcfg, &dev_) == ESP_OK) { ok = true; break; }
+            if (ds18b20_new_device_from_enumeration(&next, &dcfg, &dev_) == ESP_OK) {
+                ESP_LOGI(TAG, "%s: DS18B20 найден на GPIO %d по адресу %016llX",
+                         cfg_.id.c_str(), cfg_.gpio, (unsigned long long)next.address);
+                ok = true; break;
+            }
             ESP_LOGW(TAG, "%s: устройство %016llX не является DS18B20",
                      cfg_.id.c_str(), (unsigned long long)next.address);
             break;
@@ -87,7 +99,13 @@ bool Ds18b20Adapter::init(const SensorConfig &cfg) {
         ds18b20_device_handle_t tmp = nullptr;
         /* драйвер сам отбрасывает не-DS18B20 (проверка семейства 0x28) */
         if (ds18b20_new_device_from_enumeration(&next, &dcfg, &tmp) != ESP_OK) continue;
-        if (found == idx) { dev_ = tmp; ok = true; break; }
+        found_addrs.push_back(next.address);
+        if (found == idx) {
+            dev_ = tmp;
+            ESP_LOGI(TAG, "%s: DS18B20 #%d найден на GPIO %d, адрес %016llX",
+                     cfg_.id.c_str(), idx, cfg_.gpio, (unsigned long long)next.address);
+            ok = true; break;
+        }
         ds18b20_del_device(tmp);
         found++;
     }
@@ -97,12 +115,33 @@ bool Ds18b20Adapter::init(const SensorConfig &cfg) {
     iter = nullptr;
 
     if (!ok) {
-        if (by_addr)
-            ESP_LOGW(TAG, "%s: DS18B20 c адресом %016llX не найден на GPIO %d",
-                     cfg_.id.c_str(), (unsigned long long)target, cfg_.gpio);
-        else
-            ESP_LOGW(TAG, "%s: DS18B20 #%d не найден на GPIO %d (найдено DS18B20: %d)",
-                     cfg_.id.c_str(), idx, cfg_.gpio, found);
+        auto fmt_addr_list = [](const std::vector<uint64_t> &v) {
+            std::string s;
+            for (size_t i = 0; i < v.size(); ++i) {
+                char buf[17];
+                snprintf(buf, sizeof(buf), "%016llX", (unsigned long long)v[i]);
+                if (i) s += ", ";
+                s += buf;
+            }
+            return s;
+        };
+        if (by_addr) {
+            if (!found_addrs.empty()) {
+                ESP_LOGE(TAG, "%s: DS18B20 с адресом %016llX не найден на GPIO %d; найдены: %s",
+                         cfg_.id.c_str(), (unsigned long long)target, cfg_.gpio, fmt_addr_list(found_addrs).c_str());
+            } else {
+                ESP_LOGE(TAG, "%s: DS18B20 с адресом %016llX не найден на GPIO %d",
+                         cfg_.id.c_str(), (unsigned long long)target, cfg_.gpio);
+            }
+        } else {
+            if (!found_addrs.empty()) {
+                ESP_LOGE(TAG, "%s: DS18B20 #%d не найден на GPIO %d; найдены DS18B20: %s",
+                         cfg_.id.c_str(), idx, cfg_.gpio, fmt_addr_list(found_addrs).c_str());
+            } else {
+                ESP_LOGE(TAG, "%s: DS18B20 #%d не найден на GPIO %d (на шине нет DS18B20)",
+                         cfg_.id.c_str(), idx, cfg_.gpio);
+            }
+        }
         onewire_shared_release(ow_);
         ow_ = nullptr;
         online_ = false;

@@ -16,6 +16,8 @@
 #include "lua_runtime.h"
 #include "local_automation.h"
 #include "mqtt_manager.h"
+#include "onewire_device.h"
+#include "onewire_shared.h"
 #include "storage_littlefs.h"
 #include "time_sync.h"
 #include "virtual_state.h"
@@ -51,6 +53,8 @@ static const char *TAG = "http_api";
 static SensorManager *s_manager = nullptr;
 /* Скан I2C-шины (POST /api/i2c/scan) — определён ниже, роут объявляет его раньше */
 static esp_err_t i2c_scan_handler(httpd_req_t *req);
+/* Скан 1-Wire-шины (POST /api/onewire/scan) — определён ниже */
+static esp_err_t onewire_scan_handler(httpd_req_t *req);
 static std::string read_body(httpd_req_t *req, size_t max_len = 16384);
 static LocalAutomation *s_automation = nullptr;
 
@@ -2312,6 +2316,8 @@ static esp_err_t server_start_once(void) {
         {.uri = "/api/log/ws",            .method = HTTP_GET,    .handler = web_console_ws_handler,  .user_ctx = nullptr, .is_websocket = true},
         /* Скан I2C-шины (web-форма датчика: пустой Адрес / кнопка 🔎 у поля) */
         {.uri = "/api/i2c/scan",          .method = HTTP_POST,   .handler = i2c_scan_handler,        .user_ctx = nullptr},
+        /* Скан 1-Wire шины: возвращает список DS18B20 {addr,index}; используется для авто-заполнения ROM-адреса */
+        {.uri = "/api/onewire/scan",      .method = HTTP_POST,   .handler = onewire_scan_handler,    .user_ctx = nullptr},
         /* Recorder: локальное хранение истории графиков в LittleFS */
         {.uri = "/api/recorder/config",   .method = HTTP_GET,    .handler = recorder_config_get_handler,  .user_ctx = nullptr},
         {.uri = "/api/recorder/config",   .method = HTTP_POST,   .handler = recorder_config_post_handler, .user_ctx = nullptr},
@@ -2464,6 +2470,69 @@ static esp_err_t i2c_scan_handler(httpd_req_t *req) {
     char *str = cJSON_PrintUnformatted(resp);
     httpd_resp_set_type(req, "application/json");
     esp_err_t r = httpd_resp_send(req, str ? str : "{}", strlen(str ? str : "{}"));
+    if (str) cJSON_free(str);
+    cJSON_Delete(resp);
+    return r;
+}
+
+/* POST /api/onewire/scan {gpio, index?}
+   Открывает 1-Wire шину на заданном GPIO, перебирает DS18B20 (семейство 0x28)
+   и возвращает JSON {gpio, found:[{addr:"28FF...",index:0},...]}.
+   Используется web-формой DS18B20 для автоподстановки ROM-адреса. */
+static esp_err_t onewire_scan_handler(httpd_req_t *req) {
+    std::string body = read_body(req);
+    int gpio = -1;
+    cJSON *root = cJSON_Parse(body.c_str());
+    if (root) {
+        cJSON *v;
+        if ((v = cJSON_GetObjectItem(root, "gpio")) && cJSON_IsNumber(v)) gpio = v->valueint;
+        cJSON_Delete(root);
+    }
+    if (gpio < 0 || !GPIO_IS_VALID_OUTPUT_GPIO(gpio)) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "bad gpio");
+        return ESP_FAIL;
+    }
+
+    SensorConfig tmp;
+    tmp.gpio = gpio;
+    const OnewireDescriptor *desc = onewire_shared_ensure(tmp);
+    if (!desc) {
+        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "failed to open 1-wire bus");
+        return ESP_FAIL;
+    }
+
+    onewire_device_iter_handle_t iter = nullptr;
+    if (onewire_new_device_iter(desc->handle, &iter) != ESP_OK) {
+        onewire_shared_release(desc);
+        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "iterator failed");
+        return ESP_FAIL;
+    }
+
+    cJSON *resp = cJSON_CreateObject();
+    cJSON_AddNumberToObject(resp, "gpio", gpio);
+    cJSON *arr = cJSON_AddArrayToObject(resp, "found");
+    onewire_device_t next = {};
+    int found = 0;
+    esp_err_t res;
+    while ((res = onewire_device_iter_get_next(iter, &next)) == ESP_OK) {
+        if ((next.address & 0xFF) != 0x28) continue;   // только DS18B20
+        char addr_str[17];
+        snprintf(addr_str, sizeof(addr_str), "%016llX", (unsigned long long)next.address);
+        cJSON *o = cJSON_CreateObject();
+        cJSON_AddStringToObject(o, "addr", addr_str);
+        cJSON_AddNumberToObject(o, "index", found);
+        cJSON_AddItemToArray(arr, o);
+        found++;
+    }
+    onewire_del_device_iter(iter);
+    onewire_shared_release(desc);
+
+    ESP_LOGI(TAG, "1-Wire scan GPIO %d: found %d DS18B20", gpio, found);
+
+    char *str = cJSON_PrintUnformatted(resp);
+    httpd_resp_set_type(req, "application/json");
+    size_t len = str ? strlen(str) : 2;
+    esp_err_t r = httpd_resp_send(req, str ? str : "{}", len);
     if (str) cJSON_free(str);
     cJSON_Delete(resp);
     return r;
