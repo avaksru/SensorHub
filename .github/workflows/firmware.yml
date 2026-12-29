@@ -232,12 +232,30 @@ jobs:
           gh release delete nightly --yes --cleanup-tag > /dev/null 2>&1 || true
           gh api -X DELETE "repos/${GITHUB_REPOSITORY}/git/refs/tags/nightly" > /dev/null 2>&1 || true
 
-          gh release create nightly \
-            --prerelease \
-            --target "$GITHUB_SHA" \
-            --title "Ночной релиз — ${DATE} (${SHORT})" \
-            --notes-file notes.md \
-            dist/*
+          # GitHub API иногда возвращает 500 сразу после удаления релиза/тега
+          # (репликация/кеш). Даём API время успокоиться и повторяем попытки
+          # с экспоненциальным backoff.
+          sleep 5
+          delay=5
+          ok=0
+          for attempt in 1 2 3; do
+            if gh release create nightly \
+                --prerelease \
+                --target "$GITHUB_SHA" \
+                --title "Ночной релиз — ${DATE} (${SHORT})" \
+                --notes-file notes.md \
+                dist/*; then
+              ok=1
+              break
+            fi
+            echo "Попытка ${attempt} создания nightly-релиза не удалась, повтор через ${delay} сек..."
+            sleep "$delay"
+            delay=$((delay * 2))
+          done
+          if [ "$ok" -ne 1 ]; then
+            echo "Ошибка: не удалось создать nightly-релиз после 3 попыток" >&2
+            exit 1
+          fi
 
           echo "Ночной релиз обновлён: https://github.com/${GITHUB_REPOSITORY}/releases/tag/nightly"
 
