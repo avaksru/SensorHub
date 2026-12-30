@@ -73,6 +73,14 @@ private:
     bool tuner1_configured_ = false;
     bool tuner2_configured_ = false;
 
+    /* Отслеживание переходов автокалибровки. Тюнеры хранят внутреннее
+       состояние конечного автомата; при повторном включении или смене
+       типа тюнера их нужно сбрасывать, иначе старые данные портят расчёт. */
+    bool tuner_was_enabled_ = false;
+    int tuner_last_type_ = -1;
+    int tuner_last_state_ = -1;
+    int64_t tuner_next_log_us_ = 0;
+
     struct RuntimeState {
         bool running = true;
         float setpoint = 22.0f;

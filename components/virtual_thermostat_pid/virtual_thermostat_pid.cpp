@@ -203,6 +203,10 @@ bool VirtualThermostatPidAdapter::init(const SensorConfig &cfg) {
     output_initialized_ = false;
     tuner1_configured_ = false;
     tuner2_configured_ = false;
+    tuner_was_enabled_ = false;
+    tuner_last_type_ = -1;
+    tuner_last_state_ = -1;
+    tuner_next_log_us_ = 0;
 
     /* Runtime-состояние берём из virtual_state; дефолты уже подставлены
        в loadRuntimeState() из cfg_.  Конфиг формы не перезаписывает runtime,
@@ -242,7 +246,24 @@ bool VirtualThermostatPidAdapter::readData(SensorDataMap &outData) {
     if (!st.running || !has_input) {
         new_output = 0;
         st.tuner_state = 0;
+        if (tuner_was_enabled_) {
+            ESP_LOGI(TAG, "%s: автокалибровка прервана (нет входа/остановлен)", cfg_.id.c_str());
+            tuner1_.reset(); tuner2_.reset();
+            tuner1_configured_ = false; tuner2_configured_ = false;
+            tuner_was_enabled_ = false;
+            tuner_last_type_ = -1; tuner_last_state_ = -1; tuner_next_log_us_ = 0;
+        }
     } else if (st.tuner) {
+        bool tuner_restarting = (!tuner_was_enabled_ || st.tuner_type != tuner_last_type_);
+        if (tuner_restarting) {
+            tuner1_.reset(); tuner2_.reset();
+            tuner1_configured_ = false; tuner2_configured_ = false;
+            ESP_LOGI(TAG, "%s: запуск автокалибровки (метод=%s, dir=%s, limits=%d..%d, dt=%u ms)",
+                     cfg_.id.c_str(),
+                     st.tuner_type == 0 ? "PIDtuner реле" : "PIDtuner2 Cohen-Coon",
+                     st.direction ? "REVERSE" : "NORMAL",
+                     st.out_min, st.out_max, dt_ms);
+        }
         if (st.tuner_type == 0) {
             if (!tuner1_configured_) {
                 tuner1_.setParameters(st.direction,
@@ -250,17 +271,27 @@ bool VirtualThermostatPidAdapter::readData(SensorDataMap &outData) {
                                       10, (int)dt_ms, 0.5f, 5000, (int)dt_ms);
                 tuner1_configured_ = true;
             }
-            tuner1_.setInput(input);
-            tuner1_.compute();
+            tuner1_.setInput(input); tuner1_.compute();
             new_output = tuner1_.getOutput();
             st.tuner_state = tuner1_.getState();
-            if (tuner1_.getState() == 3) {
+            uint8_t accuracy = tuner1_.getAccuracy();
+            bool state_changed = (st.tuner_state != tuner_last_state_);
+            bool periodic_log = (esp_timer_get_time() >= tuner_next_log_us_);
+            if (tuner_restarting || state_changed || periodic_log) {
+                ESP_LOGI(TAG, "%s: PIDtuner in=%.2f out=%d state=%d acc=%d",
+                         cfg_.id.c_str(), input, new_output, st.tuner_state, accuracy);
+                if (periodic_log) tuner_next_log_us_ = esp_timer_get_time() + 5000000ULL;
+            } else {
+                ESP_LOGD(TAG, "%s: PIDtuner in=%.2f out=%d state=%d acc=%d",
+                         cfg_.id.c_str(), input, new_output, st.tuner_state, accuracy);
+            }
+            if (st.tuner_state == 3 && accuracy >= 90) {
                 st.kp = tuner1_.getPID_p();
                 st.ki = tuner1_.getPID_i();
                 st.kd = tuner1_.getPID_d();
                 st.tuner = false;
-                ESP_LOGI(TAG, "%s: автокалибровка завершена Kp=%.2f Ki=%.2f Kd=%.2f",
-                         cfg_.id.c_str(), st.kp, st.ki, st.kd);
+                ESP_LOGI(TAG, "%s: автокалибровка (PIDtuner) завершена Kp=%.4f Ki=%.4f Kd=%.4f (acc=%d)",
+                         cfg_.id.c_str(), st.kp, st.ki, st.kd, accuracy);
             }
         } else {
             if (!tuner2_configured_) {
@@ -270,30 +301,46 @@ bool VirtualThermostatPidAdapter::readData(SensorDataMap &outData) {
                                       30000, 0.5f, (unsigned int)dt_ms);
                 tuner2_configured_ = true;
             }
-            tuner2_.setInput(input);
-            tuner2_.compute();
+            tuner2_.setInput(input); tuner2_.compute();
             new_output = tuner2_.getOutput();
             st.tuner_state = tuner2_.getState();
-            if (tuner2_.getState() == 7) {
+            bool state_changed = (st.tuner_state != tuner_last_state_);
+            bool periodic_log = (esp_timer_get_time() >= tuner_next_log_us_);
+            if (tuner_restarting || state_changed || periodic_log) {
+                ESP_LOGI(TAG, "%s: PIDtuner2 in=%.2f out=%d state=%d",
+                         cfg_.id.c_str(), input, new_output, st.tuner_state);
+                if (periodic_log) tuner_next_log_us_ = esp_timer_get_time() + 5000000ULL;
+            } else {
+                ESP_LOGD(TAG, "%s: PIDtuner2 in=%.2f out=%d state=%d",
+                         cfg_.id.c_str(), input, new_output, st.tuner_state);
+            }
+            if (st.tuner_state == 7) {
                 st.kp = tuner2_.getPID_p();
                 st.ki = tuner2_.getPID_i();
                 st.kd = tuner2_.getPID_d();
                 st.tuner = false;
-                ESP_LOGI(TAG, "%s: автокалибровка (Cohen-Coon) завершена Kp=%.2f Ki=%.2f Kd=%.2f",
+                ESP_LOGI(TAG, "%s: автокалибровка (Cohen-Coon) завершена Kp=%.4f Ki=%.4f Kd=%.4f",
                          cfg_.id.c_str(), st.kp, st.ki, st.kd);
             }
         }
+        tuner_was_enabled_ = true;
+        tuner_last_type_ = st.tuner_type;
+        tuner_last_state_ = st.tuner_state;
     } else {
+        if (tuner_was_enabled_) {
+            ESP_LOGI(TAG, "%s: автокалибровка отключена, переход в обычный PID", cfg_.id.c_str());
+            tuner1_.reset(); tuner2_.reset();
+            tuner1_configured_ = false; tuner2_configured_ = false;
+            tuner_was_enabled_ = false;
+            tuner_last_type_ = -1; tuner_last_state_ = -1; tuner_next_log_us_ = 0;
+        }
         /* Обычный PID-режим: пересчёт на каждый poll */
         pid_.setDirection(st.direction ? REVERSE : NORMAL);
         pid_.setMode(st.mode ? ON_RATE : ON_ERROR);
         pid_.setLimits(st.out_min, st.out_max);
-        pid_.setDt((int16_t)dt_ms);
-        pid_.Kp = st.kp;
-        pid_.Ki = st.ki;
-        pid_.Kd = st.kd;
-        pid_.setpoint = st.setpoint;
-        pid_.input = input;
+        pid_.setDt(dt_ms);
+        pid_.Kp = st.kp; pid_.Ki = st.ki; pid_.Kd = st.kd;
+        pid_.setpoint = st.setpoint; pid_.input = input;
         new_output = pid_.getResult();
         st.tuner_state = 0;
     }

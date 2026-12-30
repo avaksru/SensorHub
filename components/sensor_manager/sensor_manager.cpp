@@ -319,6 +319,10 @@ bool SensorManager::reload(const SensorSystemConfig &cfg) {
 
     std::lock_guard<std::recursive_mutex> lock(mtx_);
     cfg_ = cfg;
+    /* Сброс шин выполняем до создания новых датчиков. Если на физически
+       неподключённой шине i2c_del_master_bus вернул ошибку деинициализации пинов,
+       bus_i2c_reset() теперь игнорирует её и очищает запись; новая шина будет
+       создана при первом init() датчика. */
     bus_i2c_reset();
     adc_shared_reset();
     onewire_shared_reset();

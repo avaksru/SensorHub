@@ -1731,12 +1731,17 @@ async function formSensor(){
   const id=$('sid').value.trim();
   if(!id){toast('⚠ Укажите ID датчика');return null}
   if(!$('drv').value||!$('typ').value){toast('⚠ Выберите устройство');return null}
-  /* I2C-датчик с пустым Адресом: запускаем скан шины (шина/SDA/SCL — из полей формы) */
+  /* I2C-датчик с пустым Адресом: запускаем скан шины (шина/SDA/SCL — из полей формы).
+     Если устройство не обнаружено физически, датчик всё равно можно сохранить
+     в конфигурации с дефолтным/указанным адресом — он «подхватится» позже. */
   const drvV=$('drv').value,typV=$('typ').value;
   const isI2c=drvV!=='builtin'&&drvV!=='lua'&&drvV!=='virtual'&&drvV!=='opentherm'&&drvV!=='rgb'&&!GPIO_TYPES[typV];
   if(isI2c&&!$('addr').value.trim()){
-    const found=await i2cScanDo();
-    if(!found)return null;
+    await i2cScanDo();
+    if(!$('addr').value.trim()){
+      $('addr').value='0x76';
+      toast('⚠ Устройство не найдено на шине — добавляем с адресом 0x76; при подключении датчик заработает');
+    }
   }
   /* Адрес I2C: разбор ("0X44"/"44" → hex) и канонизация в «0x44»; проверка диапазона
      7-бит (0x08–0x77) — иначе мусор на устройстве молча превратится в 0 (strtoul) */

@@ -114,6 +114,8 @@ int bus_i2c_scan(const char *name, int sda_gpio, int scl_gpio, BusScanEntry *out
 void bus_i2c_reset(void)
 {
     std::lock_guard<std::mutex> lock(g_mtx);
+    if (g_buses.empty()) return;
+    ESP_LOGI(TAG, "resetting %d I2C bus(es)", (int)g_buses.size());
     /* i2c_bus_delete ожидает указатель на handle и зануляет его. Мы не можем
        удалять шины внутри итератора по std::map, поэтому сначала собираем
        handles в вектор, затем удаляем. */
@@ -129,9 +131,14 @@ void bus_i2c_reset(void)
 #if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 3, 0) && !CONFIG_I2C_BUS_BACKWARD_CONFIG
     for (auto &kv : g_buses) {
         if (!kv.second.master_handle) continue;
+        ESP_LOGI(TAG, "release I2C master bus %s port=%d sda=%d scl=%d",
+                 kv.first.c_str(), kv.second.port, kv.second.sda_gpio, kv.second.scl_gpio);
         esp_err_t err = i2c_del_master_bus(kv.second.master_handle);
         if (err != ESP_OK) {
-            ESP_LOGW(TAG, "failed to release I2C bus %s: %s",
+            /* При плохих подтяжках/обрыве шины IDF может вернуть ESP_ERR_INVALID_ARG
+               при попытке деинициализировать пины. Это не должно приводить к крашу:
+               handle становится невалидным, поэтому просто отмечаем его удалённым. */
+            ESP_LOGW(TAG, "failed to release I2C bus %s: %s (ignoring, handle becomes invalid)",
                      kv.first.c_str(), esp_err_to_name(err));
         }
         kv.second.master_handle = nullptr;
