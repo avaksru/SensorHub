@@ -118,6 +118,7 @@ static cJSON *sensor_to_json(const SensorConfig &s) {
         if (!s.sensor_id.empty()) cJSON_AddStringToObject(o, "sensor_id", s.sensor_id.c_str());
         if (!s.sensor_attr.empty()) cJSON_AddStringToObject(o, "sensor_attr", s.sensor_attr.c_str());
         if (!s.actuator_id.empty()) cJSON_AddStringToObject(o, "actuator_id", s.actuator_id.c_str());
+        if (!s.actuator_attr.empty()) cJSON_AddStringToObject(o, "actuator_attr", s.actuator_attr.c_str());
     }
     if (s.driver == "virtual" && s.type == "THERMOSTAT_W") {
         cJSON_AddNumberToObject(o, "curve", s.curve);
@@ -345,6 +346,7 @@ esp_err_t config_store_sensors_from_json(const std::string &json, SensorSystemCo
             if ((v = cJSON_GetObjectItem(item, "sensor_id")) && cJSON_IsString(v)) s.sensor_id = v->valuestring;
             if ((v = cJSON_GetObjectItem(item, "sensor_attr")) && cJSON_IsString(v)) s.sensor_attr = v->valuestring;
             if ((v = cJSON_GetObjectItem(item, "actuator_id")) && cJSON_IsString(v)) s.actuator_id = v->valuestring;
+            if ((v = cJSON_GetObjectItem(item, "actuator_attr")) && cJSON_IsString(v)) s.actuator_attr = v->valuestring;
             if ((v = cJSON_GetObjectItem(item, "curve")) && cJSON_IsNumber(v)) s.curve = (float)v->valuedouble;
             if ((v = cJSON_GetObjectItem(item, "outdoor_sensor_id")) && cJSON_IsString(v)) s.outdoor_sensor_id = v->valuestring;
             if ((v = cJSON_GetObjectItem(item, "outdoor_sensor_attr")) && cJSON_IsString(v)) s.outdoor_sensor_attr = v->valuestring;

@@ -20,7 +20,7 @@ using VirtualThermostatReadCb = std::function<bool(const std::string &sensor_id,
 
 /* Callback для управления выходом (PIN или виртуальный SWITCH).
    value: 1 = вкл, 0 = выкл. */
-using VirtualThermostatControlCb = std::function<bool(const std::string &actuator_id, int value)>;
+using VirtualThermostatControlCb = std::function<bool(const std::string &actuator_id, const std::string &actuator_attr, int value)>;
 
 /* Установить callbacks для всех термостатов. Вызывается из SensorManager. */
 void virtual_thermostat_set_callbacks(VirtualThermostatReadCb read_cb,

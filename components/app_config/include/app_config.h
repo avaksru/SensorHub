@@ -166,6 +166,7 @@ struct SensorConfig {
     int pid_tuner_type = 0;
 
     std::string actuator_id;
+    std::string actuator_attr;
 
     /* Параметры погодозависимого виртуального термостата
        (driver="virtual", type="THERMOSTAT_W").

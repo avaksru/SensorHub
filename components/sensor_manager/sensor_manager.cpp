@@ -359,7 +359,13 @@ bool SensorManager::reload(const SensorSystemConfig &cfg) {
             }
             return false;
         },
-        [this](const std::string &actuator_id, int value) -> bool {
+        [this](const std::string &actuator_id, const std::string &actuator_attr, int value) -> bool {
+            if (actuator_attr == "ot-status-heating" || actuator_attr == "ot-status-hot-water") {
+                uint32_t ticket = 0;
+                std::string error;
+                const unsigned int bit = actuator_attr == "ot-status-heating" ? 0u : 1u;
+                return openThermStatus(actuator_id, bit, value != 0, ticket, error);
+            }
             return setControl(actuator_id, value);
         }
     );

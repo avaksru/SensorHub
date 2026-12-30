@@ -8,6 +8,7 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "virtual_state.h"
+#include "wifi_manager.h"
 
 #include <map>
 #include <set>
@@ -407,7 +408,8 @@ void homed_discovery_publish_layout() {
     cJSON_AddBoolToObject(data, "cloud", false);
     cJSON_AddBoolToObject(data, "discovery", false);
     cJSON_AddStringToObject(data, "id", s_device_id.c_str());
-    cJSON_AddStringToObject(data, "name", s_device_name.c_str());
+    const WifiStatus wifi_status = wifi_manager_status();
+    cJSON_AddStringToObject(data, "name", wifi_status.hostname.c_str());
     cJSON_AddBoolToObject(data, "real", true);
 
     cJSON *exposes = cJSON_CreateArray();

@@ -1412,7 +1412,7 @@ void LocalAutomation::runActions(const std::vector<std::shared_ptr<AutomationAct
                             : old.asNumber() - val.asNumber();
                         val = AutomationValue(v);
                     }
-                    if (!control_ || !control_(sid, val)) {
+                    if (!control_ || !control_(sid, prop, val)) {
                         ESP_LOGW(TAG, "property action failed to set %s/%s",
                                  sid.c_str(), prop.c_str());
                         break;

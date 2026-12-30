@@ -88,7 +88,29 @@ extern "C" void app_main(void)
         [](const std::string &topic) {
             return mqtt_manager_subscribe(topic);
         },
-        [](const std::string &id, const AutomationValue &value) {
+        [](const std::string &id, const std::string &property, const AutomationValue &value) {
+            if (property == "ot-status-heating" || property == "ot-status-hot-water") {
+                uint32_t ticket = 0;
+                std::string error;
+                const unsigned int bit = property == "ot-status-heating" ? 0u : 1u;
+                const bool enabled = value.type == AutomationValue::Bool
+                    ? value.b : value.asNumber() != 0.0;
+                return manager.openThermStatus(id, bit, enabled, ticket, error);
+            }
+            // OpenTherm параметры с periodic_write (например, CHset)
+            for (const auto &cfg : manager.config().sensors) {
+                if (cfg.id != id || cfg.driver != "opentherm" || cfg.type != "OPENTHERM")
+                    continue;
+                if (!cfg.opentherm_write_enabled)
+                    continue;
+                for (const auto &p : cfg.opentherm_parameters) {
+                    if (p.name == property && p.id != 0 && p.periodic_write) {
+                        double actual = 0.0;
+                        std::string error;
+                        return manager.setOpenThermParameter(id, property, value.asNumber(), actual, error);
+                    }
+                }
+            }
             if (value.type == AutomationValue::String && manager.setVirtualInput(id, value.asString()))
                 return true;
             return manager.setControl(id, value.type == AutomationValue::Bool

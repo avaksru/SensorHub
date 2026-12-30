@@ -111,7 +111,7 @@ bool VirtualThermostatAdapter::readData(SensorDataMap &outData) {
 
     if (can_control && (new_output != output_state_ || !output_initialized_)) {
         if (s_thermostat_control_cb && !cfg_.actuator_id.empty() &&
-            s_thermostat_control_cb(cfg_.actuator_id, new_output)) {
+            s_thermostat_control_cb(cfg_.actuator_id, cfg_.actuator_attr, new_output)) {
             output_state_ = new_output;
             output_initialized_ = true;
             ESP_LOGI(TAG, "%s: выход %d (T=%.2f, target=%.2f, h=%.2f)",

@@ -1253,7 +1253,15 @@ function updVis(){
       });
     });
     $('thSens').innerHTML=sensOpts;
-    $('thAct').innerHTML='<option value="">— выберите управляемый элемент —</option>'+cfg.sensors.filter(s=>(s.driver==='builtin'&&s.type==='PIN')||(s.driver==='virtual'&&s.type==='SWITCH')).map(s=>`<option value="${H(s.id)}" ${s.id===curAct?'selected':''}>${H(s.id)} (${H(TYPE_NAME[s.type]||s.type)})</option>`).join('');
+    let actOpts='<option value="">— выберите управляемый элемент —</option>';
+    cfg.sensors.filter(s=>(s.driver==='builtin'&&s.type==='PIN')||(s.driver==='virtual'&&s.type==='SWITCH')).forEach(s=>{
+      actOpts+=`<option value="${H(s.id)}||" ${curAct===s.id+'||'?'selected':''}>${H(s.id)} (${H(TYPE_NAME[s.type]||s.type)})</option>`;
+    });
+    cfg.sensors.filter(s=>s.driver==='opentherm'&&s.type==='OPENTHERM').forEach(s=>{
+      actOpts+=`<option value="${H(s.id)}||ot-status-heating" ${curAct===s.id+'||ot-status-heating'?'selected':''}>${H(s.id)} — OpenTherm: Отопление</option>`;
+      actOpts+=`<option value="${H(s.id)}||ot-status-hot-water" ${curAct===s.id+'||ot-status-hot-water'?'selected':''}>${H(s.id)} — OpenTherm: ГВС</option>`;
+    });
+    $('thAct').innerHTML=actOpts;
   }
   if(isPid){
     const curSens=$('pidSens').value;
@@ -1549,7 +1557,7 @@ function render(){
         +'<div class="kv vinrow"><span class="lbl">Ki</span><input class="vin pid-ki" data-pid="'+H(s.id)+'" value="'+H(kiIn)+'" type="number" step="'+stepK+'" title="Ki"></div>'
         +'<div class="kv vinrow"><span class="lbl">Kd</span><input class="vin pid-kd" data-pid="'+H(s.id)+'" value="'+H(kdIn)+'" type="number" step="'+stepK+'" title="Kd"><button type="button" class="vset pid-set" data-pid="'+H(s.id)+'" title="Применить">✔</button></div>'
         +'<div class="kv"><span>Точность MQTT/API</span><b>'+precisionButton(s,'temperature','T')+precisionButton(s,'setpoint','ц')+precisionButton(s,'output','%')+precisionButton(s,'kp','P')+precisionButton(s,'ki','I')+precisionButton(s,'kd','D')+'</b></div>'
-        +'<div class="act" style="margin-top:8px"><button class="b gh pid-run" data-pid="'+H(s.id)+'" data-run="'+(running?0:1)+'" style="min-height:28px">'+(running?'⏹ Остановить':'▶ Запустить')+'</button>'+(tunerV?'<button class="b gh no pid-tuner" data-pid="'+H(s.id)+'" data-run="0" style="min-height:28px">■ Остановить тюнер</button>':'<button class="b gh pid-tuner" data-pid="'+H(s.id)+'" data-run="1" style="min-height:28px">🔧 Автокалибровка</button>')+'</div>';
+        +'<div class="act" style="margin-top:8px"><button class="b gh pid-run" data-pid="'+H(s.id)+'" data-run="'+(running?0:1)+'" style="min-height:28px">'+(running?'⏹ Остановить':'▶ Запустить')+'</button>'+(tunerV?'<button class="b gh no pid-tuner" data-pid="'+H(s.id)+'" data-run="0" style="min-height:28px">■ Остановить тюнер</button>':'<button class="b gh pid-tuner" data-pid="'+H(s.id)+'" data-run="1" style="min-height:28px">🔧 Калибровка</button>')+'</div>';
     }
     else{
       const uo=s.units||{};
@@ -1822,7 +1830,9 @@ async function formSensor(){
     const [sensId,sensAttr='']=sensVal.split('||');
     o.sensor_id=sensId;
     o.sensor_attr=sensAttr;
-    o.actuator_id=$('thAct').value||'';
+    const [actId,actAttr='']=($('thAct').value||'').split('||');
+    o.actuator_id=actId;
+    o.actuator_attr=actAttr;
     if(!o.sensor_id||!o.sensor_attr){toast('⚠ Выберите сенсор температуры (датчик и атрибут)');return null}
     if(!o.actuator_id){toast('⚠ Выберите управляемый элемент');return null}
   }
@@ -1958,7 +1968,7 @@ function startEdit(i){
   $('pidTunerType').value=Number.isFinite(s.pid_tuner_type)?String(Math.round(s.pid_tuner_type)):'0';
   /* выпадающие списки sensor_id / sensor_attr / actuator_id обновятся в updVis() после установки typ */
   $('thSens').value=(s.sensor_id?(s.sensor_id+'||'+(s.sensor_attr||'')):'')||'';
-  $('thAct').value=s.actuator_id||'';
+  $('thAct').value=(s.actuator_id||'')+'||'+(s.actuator_attr||'');
   $('pidSens').value=(s.sensor_id?(s.sensor_id+'||'+(s.sensor_attr||'')):'')||'';
   $('pidAct').value=s.actuator_id||'';
   $('wthOutdoor').value=(s.outdoor_sensor_id?(s.outdoor_sensor_id+'||'+(s.outdoor_sensor_attr||'')):'')||'';
@@ -2762,13 +2772,15 @@ function hubPoll(btn){
     }
     hubBar(100);
     if(st)st.textContent='Прошивка установлена — устройство перезагружается…';
-    let tries=30;
+    let tries=45,offline=false;
     const wait=()=>{
       fetch('/api/ota',{cache:'no-store'}).then(resp=>{
-        if(resp.ok){toast('✔ Прошивка обновлена');setTimeout(()=>location.reload(),600);return}
+        if(resp.ok&&offline){toast('✔ Прошивка обновлена');setTimeout(()=>location.reload(),1200);return}
+        if(resp.ok&&--tries>0){setTimeout(wait,500);return}
         throw 0
       }).catch(()=>{
-        if(--tries>0)setTimeout(wait,1500);
+        offline=true;
+        if(--tries>0)setTimeout(wait,1200);
         else{if(st)st.textContent='⚠ Устройство не вернулось на связь — проверьте питание';hubBg=0;hubUpd=0}
       });
     };
@@ -2793,7 +2805,7 @@ $('oup').onclick=()=>{
       $('ostat').textContent='Прошивка записана — перезагрузка (до ~15 с)…';
       let tries=30;
       const wait=()=>{
-        fetch('/api/ota',{cache:'no-store'}).then(r=>{if(r.ok){toast('✔ Прошивка обновлена');setTimeout(()=>location.reload(),600);return}throw 0}).catch(()=>{
+        fetch('/api/ota',{cache:'no-store'}).then(r=>{if(r.ok){toast('✔ Прошивка обновлена');setTimeout(()=>location.reload(),1200);return}throw 0}).catch(()=>{
           if(--tries>0)setTimeout(wait,1200);
           else{$('ostat').textContent='⚠ Устройство не вернулось на связь — проверьте питание';otaUp=0}
         });

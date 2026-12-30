@@ -107,7 +107,8 @@ class LocalAutomation {
 public:
     using MqttPublishCb = std::function<void(const std::string &topic, const std::string &payload, bool retain)>;
     using MqttSubscribeCb = std::function<esp_err_t(const std::string &topic)>;
-    using ControlCb = std::function<bool(const std::string &id, const AutomationValue &value)>;
+    using ControlCb = std::function<bool(const std::string &id, const std::string &property,
+                                         const AutomationValue &value)>;
     using GetSensorCb = std::function<AutomationValue(const std::string &id)>;
     using ThermostatCb = std::function<bool(const std::string &id,
                                             bool running_set, bool running,
